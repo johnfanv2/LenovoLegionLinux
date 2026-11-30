@@ -193,7 +193,7 @@ XXXX             XXXX      XXXX      XXXX        XXXX        XXXX         XXXX  
 
 ## 快速测试：设置自定义风扇曲线
 
-使用提供的脚本设置自定义风扇曲线。参见[使用脚本创建并设置自定义风扇曲线](usage.md#使用脚本创建并设置自定义风扇曲线)。
+使用 Python GUI 或 CLI 设置自定义风扇曲线。参见[使用 Python GUI 更改和设置自定义风扇曲线](usage.md#使用-python-gui-更改和设置自定义风扇曲线)和[使用 Python CLI 更改和设置自定义风扇曲线](usage.md#使用-python-cli-更改和设置自定义风扇曲线)。
 
 ## 测试：结束
 

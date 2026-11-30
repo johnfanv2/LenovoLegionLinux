@@ -79,29 +79,10 @@ options:
                         将硬件中的风扇曲线写入文件
 ```
 
-## 使用脚本创建并设置自定义风扇曲线
-
-只需运行脚本即可设置风扇曲线。脚本位于 `LenovoLegionLinux` 文件夹中。
-
-```bash
-# 进入 LenovoLegionLinux 文件夹并运行脚本。如果成功完成，应该会输出 "Writing fancurve successful!"
-sudo ./setmyfancurve.sh
-# 检查新的风扇曲线
-sudo cat /sys/kernel/debug/legion/fancurve
-```
-
-打开 `setmyfancurve.sh` 文件，编辑其中的数值以自定义你的风扇曲线。具体请参考文件中的说明。
-
-异常输出：
-
-- `bash: ./setmyfancurve.sh: Permission denied`：你需要先用 `chmod +x ./setmyfancurve` 让脚本具有可执行权限
-- 脚本未以 "fancurve set" 结尾：可能 hwmon 路径发生了变化，请向项目反馈此问题
-
 注意事项：
 
-- **如果你想重置风扇曲线，只需按下 Ctrl+Q 或 Fn+Q 切换电源模式，或重启系统即可恢复默认。**
-- 目前，硬件可能会随机重置风扇曲线，或者在你更换电源模式、挂起、重启时重置。此时只需重新运行脚本即可。
-- 你可以为不同的使用场景创建不同的脚本。只需复制脚本并调整相关数值即可。
+- **如果你想重置风扇曲线，只需按下 Ctrl+Q 或 Fn+Q 切换电源模式，或重启系统即可恢复固件默认。**
+- 更换电源模式、挂起或重启时，硬件会重置风扇曲线；可以通过 GUI/CLI 重新应用（或启用 `legiond` 自动应用预设）。
 
 ---
 

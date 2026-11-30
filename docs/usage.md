@@ -80,29 +80,10 @@ subcommands:
                         Write fan curve from hardware to file
 ```
 
-## Creating and Setting your own Fan Curve with Script
-
-Just run the script to set the fan curve. It is in the folder `LenovoLegionLinux`.
-
-```bash
-# Go to folder LenovoLegionLinux and run it. It should output "Writing fancurve successful!" if it finishes successful
-sudo ./setmyfancurve.sh
-# And check new fan curve
-sudo cat /sys/kernel/debug/legion/fancurve
-```
-
-Open the file `setmyfancurve.sh` and edit it to adapt the values in the script to create your own fan curve. Follow the description in the file.
-
-Unexpected output:
-
-- `bash: ./setmyfancurve.sh: Permission denied`: You have to make the script executable with `chmod +x ./setmyfancurve` first
-- script does not end with "fancurve set": maybe path to hwmon changed; Please report this
-
 Note:
 
-- **If you want to reset your fan curve, just toggle with Ctrl+Q or Fn+Q the power mode or restart and everything is gone.**
-- Currently, the hardware resets the fan curve randomly or if you change power mode, suspend, or restart. Just run the script again.
-- You might want to create different scripts for different usages. Just copy it and adapt the values.
+- **If you want to reset your fan curve, just toggle the power mode with Ctrl+Q or Fn+Q, or restart, and the firmware defaults are restored.**
+- The hardware resets the fan curve when you change power mode, suspend, or restart. Re-apply it via the GUI/CLI (or enable `legiond` to apply presets automatically).
 
 ## Change power mode from software
 

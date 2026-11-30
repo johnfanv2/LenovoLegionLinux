@@ -197,7 +197,7 @@ Unexpected:
 
 ## Quick Test: Set your custom fan curve
 
-Set a custom fan curve with the provided script. See [Creating and Setting your own Fan Curve with Script](usage.md#creating-and-setting-your-own-fan-curve-with-script).
+Set a custom fan curve with the Python GUI or CLI. See [Changing and Setting your own Fan Curve with the Python GUI](usage.md#changing-and-setting-your-own-fan-curve-with-the-python-gui) and [Changing and Setting your own Fan Curve with the Python CLI](usage.md#changing-and-setting-your-own-fan-curve-with-the-python-cli).
 
 ## Test: Finish
 
