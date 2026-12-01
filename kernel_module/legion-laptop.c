@@ -1647,11 +1647,26 @@ static const struct model_config model_hacn = {
 	.ramio_size = 0x600
 };
 
+// Legion 7 16ARHA7 (82UH), BIOS K9CN, EC 0x5507 (issues #23, #548, #678;
+// K9CN46WW DSDT + runtime dumps):
+// - ERAX is SystemMemory 0xFE0B0400 (EC 0xC400): SPMO (ERAX 0x20) reads 2 in
+//   quiet and 1 in performance at 0xC420.
+// - The firmware fan table is the 10-level table F9F0..F9F9 (0xFE0B09F0),
+//   written only by Fan_Set_Table (GZFD.WMB2 id 6, SFMD 1..3, then
+//   NCMD(0x8C)); Fan_Get_Table (id 5) and ids 3/4 are absent and WMB5 has no
+//   feature get/set, so there is no WMI3 path. LENOVO_FAN_TABLE_DATA (WQA3)
+//   publishes a 1700..4800 RPM ladder.
+// - The v0 multi-point EC curve (0xC540..) was writable on K9CN38WW (#23), but
+//   on K9CN46WW a written point read back unchanged, a full curve write
+//   failed part way with EOPNOTSUPP and both fans then stayed at 0 RPM until
+//   the EC was power-cycled (#678). Those EC bytes are not the firmware's
+//   fan table interface, so fan curve and minifancurve writes need
+//   allow_unvalidated_fancurve.
 static const struct model_config model_k9cn = {
 	.registers = &ec_register_offsets_v0,
 	.check_embedded_controller_id = false,
-	.embedded_controller_id = 0x8227,
-	.memoryio_physical_ec_start = 0xC400, // or replace 0xC400 by 0x0400  ?
+	.embedded_controller_id = 0x5507,
+	.memoryio_physical_ec_start = 0xC400,
 	.memoryio_size = 0x300,
 	.has_minifancurve = true,
 	.has_custom_powermode = true,
@@ -1661,8 +1676,9 @@ static const struct model_config model_k9cn = {
 	.access_method_temperature = ACCESS_METHOD_EC,
 	.access_method_fancurve = ACCESS_METHOD_EC,
 	.access_method_fanfullspeed = ACCESS_METHOD_WMI,
+	.fancurve_write_unvalidated = true,
 	.acpi_check_dev = true,
-	.ramio_physical_start = 0xFE00D400,
+	.ramio_physical_start = 0xFE0B0400,
 	.ramio_size = 0x600
 };
 
@@ -7644,6 +7660,9 @@ static ssize_t ec_write_minifancurve(struct ecram *ecram,
 
 	if (!minifancurve_supported(model))
 		return -EOPNOTSUPP;
+	/* minifancurve is part of the EC fan curve: same write gate. */
+	if (fancurve_write_allowed(model))
+		return -EPERM;
 	ecram_write(ecram, model->registers->EXT_MINIFANCURVE_ON_COOL, val);
 	return 0;
 }

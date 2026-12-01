@@ -1504,6 +1504,58 @@ sudo cat /sys/kernel/debug/legion/fancurve
 #   sudo modprobe legion_laptop allow_unvalidated_fancurve=1
 ```
 
+## Legion 7 16ARHA7 (82UH, K9CN)
+
+BIOS `K9CN*`, EC `0x5507`, AMD Ryzen 6000 + Radeon RX 6000M (issues
+[#23](https://github.com/johnfanv2/LenovoLegionLinux/issues/23),
+[#548](https://github.com/johnfanv2/LenovoLegionLinux/issues/548),
+[#678](https://github.com/johnfanv2/LenovoLegionLinux/issues/678)). DMI entry
+`K9CN` uses `model_k9cn`.
+
+Facts from the `K9CN46WW` DSDT and runtime dumps on `82UH`:
+
+- `OperationRegion (ERAX, SystemMemory, 0xFE0B0400, 0xFF)` is EC
+  `0xC400..0xC4FF`: `SPMO` (`ERAX` `0x20`, low nibble) reads 2 in quiet and 1
+  in performance at `0xC420`. Other fields: `FANS` `0x06`, `FA2S` `0xFE`,
+  `CPUT` `0xB0`, `GPUT` `0xB4`, `CTMD` `0x1D` bit 0, `FNST` `0x1D` bit 2.
+- `LENOVO_FAN_METHOD` (`GZFD.WMB2`, `92549549-4BDE-4F06-AC04-CE8BF898DBAA`)
+  implements ids 1/2 (`fan_fullspeed`, `FNST`), 6 (`Fan_Set_Table`), 7 (fan
+  speed) and 8 (temperature). `Fan_Set_Table` copies ten bytes into
+  `F9F0..F9F9` (`SystemMemory` `0xFE0B09F0`) when the mode byte is 1..3 and
+  then runs `NCMD(0x8C)`. `Fan_Get_Table` (id 5) and ids 3/4 are absent, and
+  `WMB5` (`DC2A8805-…`) has no feature get/set, so there is no WMI3 path.
+- `LENOVO_FAN_TABLE_DATA` (`WQA3`, `87FB2A6D-…`) publishes 10-level ladders:
+  fan 1 `1700, 1900, 2100, 2300, 2600, 3400, 3600, 4000, 4400, 4800` RPM at
+  CPU `41, 45, 49, 54, 77, 83, 85, 88, 91, 97` °C, fan 2 `1700, 1900, 2000,
+  2300, 2500, 3400, 3600, 4000, 4400, 4800` RPM at GPU `65, 65, 65, 65, 65, 75,
+  79, 81, 84, 95` °C. `fan_fullspeed` reached about 6500-7000 RPM.
+- The driver still reads and writes the v0 multi-point EC curve (`0xC540..`,
+  `ACCESS_METHOD_EC`), which the DSDT never touches. Writing it worked on
+  `K9CN38WW` (#23). On `K9CN46WW` (#678) `echo 80` into
+  `pwm1_auto_point2_pwm` read back the old 43, applying a curve failed part
+  way with `EOPNOTSUPP`, and both fans then stayed at 0 RPM, in the BIOS setup
+  and across reboots, until a full shutdown power-cycled the EC.
+
+Fan curve and `minifancurve` writes therefore fail with `EPERM` on K9CN unless
+the module is loaded with `allow_unvalidated_fancurve=1`
+(`fancurve_write_unvalidated`). A driver path for the firmware's own
+`Fan_Set_Table` level table does not exist yet.
+
+Verification on real hardware:
+
+```bash
+cd kernel_module && make && sudo make reloadmodule
+sudo dmesg | grep -i legion
+sensors   # legion_hwmon temps and fan1/fan2 RPM
+sudo cat /sys/kernel/debug/legion/fancurve
+H=$(dirname "$(grep -l legion_hwmon /sys/class/hwmon/hwmon*/name)")
+echo 80 | sudo tee "$H/pwm1_auto_point2_pwm"   # expect: Operation not permitted
+echo 0 | sudo tee "$H/minifancurve"            # expect: Operation not permitted
+```
+
+If the fans stop after an EC write, shut down completely; if they still do
+not spin, unplug AC and hold the power button for about 30 s.
+
 ## Legion Y530-15ICH (81FV, 8JCN)
 
 BIOS 8JCN56WW, EC 0x8226 (fw 1a2 per issue #16), Intel 8th gen + NVIDIA.

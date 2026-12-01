@@ -998,6 +998,23 @@ int main(void) {
     assert(ec_write_minifancurve(&ram, &conf, true) == 0);
     assert(ec_write_lockfancontroller(&ram, &conf, true) == 0);
     assert(io_count == 2);
+    /* K9CN (Legion 7 16ARHA7 82UH, EC 0x5507, #678): on K9CN46WW the v0 EC
+     * curve bytes did not keep a written point and both fans stayed at
+     * 0 RPM until the EC was power-cycled, so the EC fan curve and the
+     * minifancurve byte are only written with allow_unvalidated_fancurve.
+     * The ERAX window is the one its DSDT declares. */
+    assert(model_k9cn.access_method_fancurve == ACCESS_METHOD_EC);
+    assert(model_k9cn.embedded_controller_id == 0x5507);
+    assert(model_k9cn.ramio_physical_start == 0xFE0B0400);
+    assert(minifancurve_supported(&model_k9cn));
+    assert(fancurve_write_allowed(&model_k9cn) == -EPERM);
+    assert(ec_write_minifancurve(&ram, &model_k9cn, false) == -EPERM);
+    assert(io_count == 2);
+    allow_unvalidated_fancurve = true;
+    assert(fancurve_write_allowed(&model_k9cn) == 0);
+    assert(ec_write_minifancurve(&ram, &model_k9cn, false) == 0);
+    assert(io_count == 3);
+    allow_unvalidated_fancurve = false;
     /* The three power-limit attributes are WMI3-only: without
      * access_method_powerlimits they must not appear in sysfs at all,
      * instead of existing as permanently -EINVAL files (GKCN65WW). */
