@@ -1719,6 +1719,82 @@ in progress - verify locally with `sudo dmesg | grep -i legion` (no
 "not in allowlist", EC id 0x5571) and `sensors` (legion_hwmon shows
 CPU/GPU temperatures and no fan channels).
 
+## IdeaPad Gaming 3 15IMH05 (81Y4, EGCN)
+
+BIOS EGCN34WW/EGCN41WW, EC 0x8227 (fw 2a4), Intel Core i5-10300H +
+NVIDIA GTX 1650 (issue #257). DMI entry `EGCN` uses `model_egcn` and
+`ec_register_offsets_egcn` in `kernel_module/legion-laptop.c` (derived
+from the EGCN34WW DSDT + 13 SSDTs and read-only diagnostics attached in
+issue #257):
+
+- Sensors: fan RPM via GameZone `WMAA` 0x08/0x09 (`FANS` @0xC406 and
+  `FA2S` @0xC4FE, x100 RPM; confirmed 2600/2400 and 4900/4600 RPM on
+  EGCN34WW). `WMAA` 0x12/0x13 (CPU/GPU temperature) are `Return (Zero)`
+  stubs, so temperatures use `ACCESS_METHOD_ACPI` (`EC0.CPUT` @0xC4B0
+  and `EC0.GPUT` @0xC4B4, also read by DPTF in `SSDT1`); `GPUT` reads 0
+  while the dGPU is idle/suspended. There is no labeled IC temp or fan
+  target register (`skip_ic_temp`, `skip_fan_target`).
+- Power modes: `WMAA` 0x2C/0x2D/0x37 implements quiet (1), balanced (2),
+  and performance (3, parked on battery via `PABD` until AC is plugged
+  in) only — no custom (`0xFF`) or extreme (`0xE0`) mode
+  (`has_custom_powermode = false`). `SPMO` is bits 0-3 of EC `0xC41D`.
+  The GameZone WMI block is left unbound (`leave_gamezone_wmi_unbound`)
+  so mainline `lenovo-wmi-gamezone` does not race with `legion_laptop`
+  on Linux 6.15+/7.x.
+- Battery & Fn lock: `EC0` lives under `\_SB.PCI0.LPCB.EC0` (not v0
+  `LPC0`), with `VPC0` (`VPC2004`) exposing `_STA`/`_CFG`, `GBMD`/`SBMC`
+  (`QCHO` bit `0x04` for rapid charge, `BTSM` bit `0x20` for battery
+  conservation), and `HALS`/`SALS` (Fn lock bit `0x0400`, commands
+  `0x0E`/`0x0F`).
+- Absent WMI blocks: the DSDT and all 13 SSDTs contain no
+  `LENOVO_FAN_METHOD`, `LENOVO_OTHER_METHOD`, `LENOVO_FAN_TABLE_DATA`,
+  CPU/GPU Method, or `KBBACKLIGHT` WMI GUIDs. `fan_fullspeed`,
+  `fan_maxspeed`, OC controls, and WMI lights are disabled/hidden (the
+  single-color keyboard backlight is driven by `ideapad-laptop` via
+  `VPC2004`).
+- EC RAM window: `ERAX` is mapped at `0xFF00D400` (with `ECB2` at
+  `0xFF00D520`), not `0xFE00D400`.
+- Fan curve & `fan_unlock` (pending hardware validation):
+  - The v0 EC fan curve (`0xC535`) reads size 0 and `minifancurve`
+    (`0xC536`) is invalid, so `access_method_fancurve` stays
+    `ACCESS_METHOD_NO_ACCESS` until an `ecmemory`/`ecmemoryram` dump
+    confirms whether an IdeaPad-style 8-point EC table (`ACCESS_METHOD_EC2`)
+    exists in `0xC550..0xC5DF` (as on its AMD twin `FCCN` and `8JCN`).
+  - `WMAA(0x0C)` returns `Zero`, while `WMAA(0x0D)` invokes
+    `NCMD(0x59, 0x77)` (on) / `NCMD(0x59, 0x76)` (off) and `WMAA(0x14)`
+    returns `FCST & 1` (`0xC439`), matching `8JCN` and `KWCN54WW`.
+    `has_fan_unlock` remains `false` until hardware testing verifies
+    whether the EC firmware acts on `NCMD(0x59, 0x77)` or ignores it.
+
+Verification on EGCN hardware:
+
+```bash
+sudo dmesg | grep -i legion
+sensors                                       # legion_hwmon: fan1, fan2, CPU/GPU temps
+sudo cat /sys/kernel/debug/legion/fancurve    # verify ACPI CFG=0, rapidcharge=0, EC/ACPI/WMI RPM match
+sudo xxd /sys/kernel/debug/legion/ecmemory    # check 0xC550..0xC5DF for IdeaPad EC2 fan table
+sudo xxd /sys/kernel/debug/legion/ecmemoryram # check 0xFF00D400..0xFF00D6FF matches ecmemory
+```
+
+To test `WMAA(0x0D)` reversibly (requires `acpi_call`):
+
+```bash
+# Read live FCST bit (0x14) and fan RPMs (0x08/0x09) before:
+echo '\_SB.GZFD.WMAA 0 0x14 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+echo '\_SB.GZFD.WMAA 0 0x08 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+echo '\_SB.GZFD.WMAA 0 0x09 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+
+# Enable (calls NCMD(0x59, 0x77)), wait ~10 s, re-read 0x14 / 0x08 / 0x09:
+echo '\_SB.GZFD.WMAA 0 0x0D 1' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+sleep 10
+echo '\_SB.GZFD.WMAA 0 0x14 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+echo '\_SB.GZFD.WMAA 0 0x08 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+echo '\_SB.GZFD.WMAA 0 0x09 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+
+# Revert (calls NCMD(0x59, 0x76)):
+echo '\_SB.GZFD.WMAA 0 0x0D 0' | sudo tee /proc/acpi/call && sudo cat /proc/acpi/call
+```
+
 ## Legion Pro 5 16ARX8 (82WM, LPCN)
 
 BIOS LPCN59WW/LPCN65WW, EC 0x5507, AMD Ryzen 7000HX + RTX 40 (R9000P ARX8 in

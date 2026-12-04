@@ -723,6 +723,25 @@ static const struct ec_register_offsets ec_register_offsets_n0cn = {
 	.EXT_GPU_TEMP_INPUT = 0xC4B4,
 };
 
+// IdeaPad Gaming 3 15IMH05 (81Y4), BIOS EGCN34WW/EGCN41WW, EC 0x8227
+// (issue #257). ERAX @0xFF00D400 maps to EC 0xC400..0xC4FF: FANS @0xC406 and
+// FA2S @0xC4FE count in units of 100 RPM, SPMO is bits 0-3 of 0xC41D, and
+// CPUT @0xC4B0 / GPUT @0xC4B4 are degrees Celsius (read by DPTF in SSDT1).
+// On v0 offsets 0xC5E0..0xC5E3 returned bogus 0/8960 RPM while ACPI/WMI read
+// 2600/2400 RPM, 0xC420 read 0 in performance mode, and 0xC535 read size 0.
+static const struct ec_register_offsets ec_register_offsets_egcn = {
+	.ECHIPID1 = 0x2000,
+	.ECHIPID2 = 0x2001,
+	.ECHIPVER = 0x2002,
+	.ECDEBUG = 0x2003,
+	.EXT_FAN1_RPM_LSB = 0xC406,
+	.EXT_FAN2_RPM_LSB = 0xC4FE,
+	.EXT_POWERMODE = 0xC41D,
+	.EXT_MAXIMUMFANSPEED = 0xBD,
+	.EXT_CPU_TEMP_INPUT = 0xC4B0,
+	.EXT_GPU_TEMP_INPUT = 0xC4B4,
+};
+
 // Selects which per-model EXT_*_TEMP_INPUT offsets are trusted, see
 // model_config.validated_temp_registers.
 #define TEMP_REGISTER_CPU (1 << 0)
@@ -1718,6 +1737,72 @@ static const struct model_config model_fccn = {
 	.acpi_check_dev = true,
 	.ramio_physical_start = 0xFE00D400,
 	.ramio_size = 0x600
+};
+
+// IdeaPad Gaming 3 15IMH05 (81Y4) - 2020, Intel Core i5-10300H + GTX 1650;
+// BIOS EGCN34WW/EGCN41WW, EC 0x8227 (fw 2a4; issue #257, DSDT SHA-256
+// ac0019a24ea9b4a78700d6eb9974e311b76c7b5063f6991c27c59d61ccc3960e):
+// - GameZone WMAA (L22853): fan RPM 0x08/0x09 (FANS/FA2S * 100, confirmed
+//   2600/2400 and 4900/4600 RPM on EGCN34WW); SmartFanMode 0x2C/0x2D/0x37
+//   implements quiet (1), balanced (2) and performance (3, parked on battery
+//   via PABD) only - no custom (0xFF) or extreme (0xE0) mode. WMAA 0x12/0x13
+//   (CPU/GPU temp) are Return (Zero) stubs, so temperatures come from EC0
+//   CPUT (0xC4B0) and GPUT (0xC4B4) via ACPI (confirmed in DPTF SSDT1).
+// - WMAA 0x0C (IsSupportFanCooling) returns Zero, while 0x0D issues
+//   NCMD(0x59, 0x77/0x76) and 0x14 reads FCST & 1 (0xC439) as on 8JCN/KWCN;
+//   has_fan_unlock stays false until hardware testing confirms 0x0D acts on
+//   the EC rather than being a no-op.
+// - No LENOVO_FAN_METHOD, LENOVO_OTHER_METHOD, LENOVO_FAN_TABLE_DATA, CPU/GPU
+//   Method or KBBACKLIGHT WMI GUIDs exist in the DSDT or any of the 13 SSDTs:
+//   fan_fullspeed, fan_maxspeed, OC controls and WMI lights are disabled.
+//   The single-color keyboard backlight is driven by ideapad-laptop (VPC2004).
+// - The v0 EC fan curve (0xC535) reads size 0 and minifancurve (0xC536) is
+//   invalid; the EC fan table layout has not been verified from an ecmemory
+//   dump yet, so fancurve stays NO_ACCESS.
+// - EC0 lives at \_SB.PCI0.LPCB.EC0 (L19663) with ERAX @0xFF00D400 (L19716)
+//   and ECB2 @0xFF00D520 (L19709); VPC0 (L20763) exposes _STA/_CFG, GBMD/SBMC
+//   (QCHO bit 0x04, BTSM bit 0x20) and HALS/SALS (FnLock bit 0x0400, 0x0E/0F).
+static const struct model_config model_egcn = {
+	.registers = &ec_register_offsets_egcn,
+	.check_embedded_controller_id = true,
+	.embedded_controller_id = 0x8227,
+	.memoryio_physical_ec_start = 0xC400,
+	.memoryio_size = 0x300,
+	.has_minifancurve = false,
+	.has_custom_powermode = false,
+	.has_extreme_powermode = false,
+	.access_method_powermode = ACCESS_METHOD_WMI,
+	.access_method_keyboard = ACCESS_METHOD_NO_ACCESS,
+	.access_method_fanspeed = ACCESS_METHOD_WMI,
+	.access_method_temperature = ACCESS_METHOD_ACPI,
+	.access_method_fancurve = ACCESS_METHOD_NO_ACCESS,
+	.access_method_fanfullspeed = ACCESS_METHOD_NO_ACCESS,
+	.skip_ic_temp = true,
+	.skip_oc_controls = true,
+	.skip_lockfancontroller = true,
+	.skip_fan_maxspeed = true,
+	.skip_fan_target = true,
+	.skip_ylogo_light = true,
+	.skip_ioport_light = true,
+	.validated_temp_registers = TEMP_REGISTER_CPU | TEMP_REGISTER_GPU,
+	.ec_fanspeed_unit_100rpm = true,
+	.ec_powermode_mask = 0x0F,
+	.leave_gamezone_wmi_unbound = true,
+	.acpi_check_dev = true,
+	.ramio_physical_start = 0xFF00D400,
+	.ramio_size = 0x300,
+	.acpi_paths = { [ACPI_PATH_STA] = "\\_SB.PCI0.LPCB.EC0.VPC0._STA",
+			[ACPI_PATH_CFG] = "\\_SB.PCI0.LPCB.EC0.VPC0._CFG",
+			[ACPI_PATH_READ_RAPIDCHARGE] =
+				"\\_SB.PCI0.LPCB.EC0.VPC0.GBMD",
+			[ACPI_PATH_WRITE_RAPIDCHARGE] =
+				"\\_SB.PCI0.LPCB.EC0.VPC0.SBMC",
+			[ACPI_PATH_READ_FNLOCK] =
+				"\\_SB.PCI0.LPCB.EC0.VPC0.HALS",
+			[ACPI_PATH_WRITE_FNLOCK] =
+				"\\_SB.PCI0.LPCB.EC0.VPC0.SALS" },
+	.has_fan_unlock = false,
+	.has_fn_lock = true,
 };
 
 static const struct model_config model_h3cn = {
@@ -3817,6 +3902,15 @@ static const struct dmi_system_id optimistic_allowlist[] = {
 			DMI_MATCH(DMI_BIOS_VERSION, "FCCN"),
 		},
 		.driver_data = (void *)&model_fccn
+	},
+	{
+		// e.g. IdeaPad Gaming 3 15IMH05 (81Y4), BIOS EGCN34WW/EGCN41WW
+		.ident = "EGCN",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_BIOS_VERSION, "EGCN"),
+		},
+		.driver_data = (void *)&model_egcn
 	},
 	{
 		// e.g. IdeaPad Gaming 3 15ARH05 (8K21)

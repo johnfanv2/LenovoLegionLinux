@@ -647,6 +647,38 @@ int main(void) {
     assert(strcmp(unit, "level\n") == 0);
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
 
+    /* EGCN (IdeaPad Gaming 3 15IMH05 81Y4, EC 0x8227, #257): ERAX @0xFF00D400
+     * exposes FANS/FA2S (100 RPM), CPUT/GPUT and SPMO (0xC41D bits 0-3). No
+     * Fan Method / Other Method / KBBACKLIGHT WMI GUIDs exist and no custom
+     * power mode or validated EC fan table exists yet, so fancurve,
+     * fan_fullspeed, fan_maxspeed, fan_unlock and IC/target/OC/lock controls
+     * stay hidden. */
+    priv.conf = &model_egcn;
+    assert(priv.conf->registers == &ec_register_offsets_egcn);
+    assert(priv.conf->embedded_controller_id == 0x8227);
+    assert(priv.conf->access_method_powermode == ACCESS_METHOD_WMI);
+    assert(!priv.conf->has_custom_powermode && !priv.conf->has_extreme_powermode);
+    assert(priv.conf->access_method_fanspeed == ACCESS_METHOD_WMI);
+    assert(priv.conf->access_method_temperature == ACCESS_METHOD_ACPI);
+    assert(priv.conf->access_method_fancurve == ACCESS_METHOD_NO_ACCESS);
+    assert(priv.conf->access_method_fanfullspeed == ACCESS_METHOD_NO_ACCESS);
+    assert(priv.conf->access_method_keyboard == ACCESS_METHOD_NO_ACCESS);
+    assert(priv.conf->ec_fanspeed_unit_100rpm && priv.conf->ec_powermode_mask == 0x0F);
+    assert((priv.conf->validated_temp_registers & (TEMP_REGISTER_CPU | TEMP_REGISTER_GPU)) ==
+           (TEMP_REGISTER_CPU | TEMP_REGISTER_GPU));
+    assert(priv.conf->ramio_physical_start == 0xFF00D400);
+    assert(priv.conf->leave_gamezone_wmi_unbound);
+    assert(!priv.conf->has_fan_unlock && priv.conf->has_fn_lock);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan1_input.dev_attr.attr, 0));
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan2_input.dev_attr.attr, 0));
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan1_target.dev_attr.attr, 0) == 0);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_temp3_input.dev_attr.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_powermode.attr, 0));
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_fullspeed.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_maxspeed.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_unlock.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_lockfancontroller.attr, 0) == 0);
+
     /* NCCN (Yoga Pro 7 14AHP9 83E3, EC 0x5571, #630): the firmware publishes
      * only CPU/GPU temperatures in EC RAM - no fan RPM, fan table or power
      * mode interface exists, so the matching attributes must stay hidden. */

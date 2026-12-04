@@ -134,6 +134,12 @@ class TemperatureRegisterFlagTest(unittest.TestCase):
         self.assertEqual(
             opted_in,
             {
+                # IdeaPad Gaming 3 15IMH05 (81Y4, issue #257): the EGCN34WW
+                # DSDT declares CPUT/GPUT at ERAX+0xB0/+0xB4 (EC 0xC4B0/0xC4B4,
+                # L19918/L19922) and reads them in DPTF SSDT1 (L2001/L2100);
+                # CPUT matched the 50 C ACPI reading on EGCN34WW while v0
+                # 0xC5E6/0xC5E7 are unvalidated.
+                "model_egcn": "TEMP_REGISTER_CPU | TEMP_REGISTER_GPU",
                 # Legion Y9000X IAH7 / Slim 7 16IAH7 (82TF, issues #86, #141,
                 # PR #659): the JYCN34WW DSDT declares TSR2/TSR3 at ECF2+0x18/
                 # +0x19 (EC 0xC418/0xC419), read as CPU/GPU temperatures in
