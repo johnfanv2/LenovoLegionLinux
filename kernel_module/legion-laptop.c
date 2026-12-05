@@ -352,6 +352,13 @@ struct model_config {
 	bool fanfullspeed_requires_custom_powermode;
 	bool skip_ylogo_light;
 	bool skip_ioport_light;
+	/*
+	 * IO-port light (LIGHT_ID_IOPORT = 0x05) uses byte 0 (Current_State_Type,
+	 * 0 = off, 1 = on) on WMAF get and byte 1 on WMAF set, with byte 2 = 0
+	 * (M1CN48WW DSDT GLT1/SLT2 -> EC0.ICON), instead of the legacy brightness
+	 * byte 1/2 layout.
+	 */
+	bool ioport_light_uses_state_byte;
 	// EC register holding the Y-Logo light state; 0 = not available
 	u16 ec_ylogo_register;
 	/*
@@ -1359,6 +1366,12 @@ static const struct model_config model_m1cn = {
 	 * write is validated on M1CN hardware.
 	 */
 	.wmi_fancurve_speed_only = true,
+	/*
+	 * M1CN48WW DSDT LTT0/LTT1/GLT1/SLT2 define light id 0x05 (IO-port,
+	 * 1-bit EC0.ICON via state byte) and omit light id 0x03 (Y-logo).
+	 */
+	.skip_ylogo_light = true,
+	.ioport_light_uses_state_byte = true,
 	.fancurve_write_unvalidated = true
 };
 
@@ -6092,9 +6105,12 @@ static ssize_t fancurve_print_seqfile(const struct fancurve *fancurve,
 	return 0;
 }
 
+struct legion_private;
+
 struct light {
 	bool initialized;
 	struct led_classdev led;
+	struct legion_private *priv;
 	unsigned int last_brightness;
 	u8 light_id;
 	unsigned int lower_limit;
@@ -8478,25 +8494,11 @@ static ssize_t legion_kbd_bl2_brightness_get(struct legion_private *priv)
 //min: 1, max: 2
 #define LIGHT_ID_IOPORT 0x05
 
-static int legion_wmi_light_get(struct legion_private *priv, u8 light_id,
-				unsigned int min_value, unsigned int max_value)
+static int legion_wmi_light_decode(const struct model_config *conf, u8 light_id,
+				   unsigned int min_value,
+				   unsigned int max_value, const u8 result[2])
 {
-	struct acpi_buffer params;
-	u8 in;
-	u8 result[2];
 	u8 value;
-	int err;
-
-	params.length = 1;
-	params.pointer = &in;
-	in = light_id;
-	err = wmi_exec_ints(LEGION_WMI_KBBACKLIGHT_GUID, 0,
-			    WMI_METHOD_ID_KBBACKLIGHTGET, &params, result,
-			    ARRAY_SIZE(result));
-	if (err) {
-		pr_info("Error for WMI method call to get brightness\n");
-		return -EIO;
-	}
 
 	if (light_id == LIGHT_ID_YLOGO) {
 		/* Y-Logo: DSDT returns on/off state in byte 0 (LCST).
@@ -8504,6 +8506,14 @@ static int legion_wmi_light_get(struct legion_private *priv, u8 light_id,
 		 * Map to sysfs brightness: 1 or 0.
 		 */
 		return (result[0] == 1) ? 1 : 0;
+	}
+
+	if (light_id == LIGHT_ID_IOPORT && conf &&
+	    conf->ioport_light_uses_state_byte) {
+		/* IO-Port (e.g. M1CN48WW): DSDT returns 1-bit EC0.ICON
+		 * in byte 0 (0 = OFF, 1 = ON) and 0 in byte 1.
+		 */
+		return result[0] ? 1 : 0;
 	}
 
 	value = result[1];
@@ -8518,6 +8528,54 @@ static int legion_wmi_light_get(struct legion_private *priv, u8 light_id,
 	return value - min_value;
 }
 
+static void legion_wmi_light_encode(const struct model_config *conf,
+				    u8 light_id, unsigned int min_value,
+				    unsigned int max_value,
+				    unsigned int brightness, u8 out[3])
+{
+	out[0] = light_id;
+	if (light_id == LIGHT_ID_YLOGO) {
+		/* Y-Logo: DSDT checks SCST (byte 1) for on/off.
+		 * EC convention: 1 = ON, 2 = OFF.
+		 */
+		out[1] = brightness ? 1 : 2;
+		out[2] = 0;
+	} else if (light_id == LIGHT_ID_IOPORT && conf &&
+		   conf->ioport_light_uses_state_byte) {
+		/* IO-Port (e.g. M1CN48WW): DSDT writes byte 1 to 1-bit
+		 * EC0.ICON (0 = OFF, 1 = ON) and ignores byte 2.
+		 */
+		out[1] = brightness ? 1 : 0;
+		out[2] = 0;
+	} else {
+		out[1] = 0x01;
+		out[2] = clamp(brightness + min_value, min_value, max_value);
+	}
+}
+
+static int legion_wmi_light_get(struct legion_private *priv, u8 light_id,
+				unsigned int min_value, unsigned int max_value)
+{
+	struct acpi_buffer params;
+	u8 in;
+	u8 result[2];
+	int err;
+
+	params.length = 1;
+	params.pointer = &in;
+	in = light_id;
+	err = wmi_exec_ints(LEGION_WMI_KBBACKLIGHT_GUID, 0,
+			    WMI_METHOD_ID_KBBACKLIGHTGET, &params, result,
+			    ARRAY_SIZE(result));
+	if (err) {
+		pr_info("Error for WMI method call to get brightness\n");
+		return -EIO;
+	}
+
+	return legion_wmi_light_decode(priv->conf, light_id, min_value,
+				       max_value, result);
+}
+
 static int legion_wmi_light_set(struct legion_private *priv, u8 light_id,
 				unsigned int min_value, unsigned int max_value,
 				unsigned int brightness)
@@ -8529,18 +8587,8 @@ static int legion_wmi_light_set(struct legion_private *priv, u8 light_id,
 
 	buffer.length = 3;
 	buffer.pointer = &in_buffer_param[0];
-	in_buffer_param[0] = light_id;
-	if (light_id == LIGHT_ID_YLOGO) {
-		/* Y-Logo: DSDT checks SCST (byte 1) for on/off.
-		 * EC convention: 1 = ON, 2 = OFF.
-		 */
-		in_buffer_param[1] = brightness ? 1 : 2;
-		in_buffer_param[2] = 0;
-	} else {
-		in_buffer_param[1] = 0x01;
-		in_buffer_param[2] =
-			clamp(brightness + min_value, min_value, max_value);
-	}
+	legion_wmi_light_encode(priv->conf, light_id, min_value, max_value,
+				brightness, in_buffer_param);
 
 	err = wmi_exec_int(LEGION_WMI_KBBACKLIGHT_GUID, 0,
 			   WMI_METHOD_ID_KBBACKLIGHTSET, &buffer, &result);
@@ -12469,9 +12517,8 @@ static void legion_kbd_bl_exit(struct legion_private *priv)
 static enum led_brightness
 legion_wmi_cdev_brightness_get(struct led_classdev *led_cdev)
 {
-	struct legion_private *priv =
-		container_of(led_cdev, struct legion_private, kbd_bl.led);
 	struct light *light_ins = container_of(led_cdev, struct light, led);
+	struct legion_private *priv = light_ins->priv;
 
 	return legion_wmi_light_get(priv, light_ins->light_id,
 				    light_ins->lower_limit,
@@ -12481,9 +12528,8 @@ legion_wmi_cdev_brightness_get(struct led_classdev *led_cdev)
 static int legion_wmi_cdev_brightness_set(struct led_classdev *led_cdev,
 					  enum led_brightness brightness)
 {
-	struct legion_private *priv =
-		container_of(led_cdev, struct legion_private, kbd_bl.led);
 	struct light *light_ins = container_of(led_cdev, struct light, led);
+	struct legion_private *priv = light_ins->priv;
 
 	return legion_wmi_light_set(priv, light_ins->light_id,
 				    light_ins->lower_limit,
@@ -12551,6 +12597,7 @@ static int legion_ec_ylogo_init(struct legion_private *priv)
 		return brightness;
 	}
 
+	light_ins->priv = priv;
 	light_ins->led.name = "platform::ylogo";
 	light_ins->led.max_brightness = 2;
 	light_ins->led.brightness_get = legion_ec_ylogo_cdev_brightness_get;
@@ -12579,6 +12626,7 @@ static int legion_light_init(struct legion_private *priv,
 		return -EEXIST;
 	}
 
+	light_ins->priv = priv;
 	light_ins->light_id = light_id;
 	light_ins->lower_limit = lower_limit;
 	light_ins->upper_limit = upper_limit;
@@ -12939,9 +12987,10 @@ static int legion_add(struct platform_device *pdev)
 
 	if (!priv->conf->skip_ioport_light) {
 		pr_info("Init IO-Port LED driver\n");
-		err = legion_light_init(priv, &priv->iport_light,
-					LIGHT_ID_IOPORT, 0, 2,
-					"platform::ioport");
+		err = legion_light_init(
+			priv, &priv->iport_light, LIGHT_ID_IOPORT, 0,
+			priv->conf->ioport_light_uses_state_byte ? 1 : 2,
+			"platform::ioport");
 		if (err && err != -ENODEV) {
 			dev_info(
 				&pdev->dev,
