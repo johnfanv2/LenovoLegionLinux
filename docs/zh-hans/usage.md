@@ -226,7 +226,7 @@ LLL 守护进程（`legiond`）是一个小型 C 程序（见 [extra/service/leg
 
 ## 解除固件风扇转速上限（fan unlock）
 
-在受支持的机型上，固件会将风扇最大转速限制在硬件实际能力之下。`fan_unlock` sysfs 属性可以解除该限制。它仅在经过验证的机型/BIOS 组合上暴露（见 `kernel_module/legion-laptop.c` 中的 `has_fan_unlock` 白名单）；在 Legion Pro 7 16IRX8H（BIOS KWCN54WW）上可将上限从约 4400 RPM 提升至约 7100 RPM。在 Legion Y530-15ICH（BIOS 8JCN56WW）上，同一固件调用用于切换 Fn+Q 的“极速散热”模式（双风扇约 4000 RPM）；该机型的 `fan_unlock` 读取的是固件实时状态，因此通过 Fn+Q 切换也会被反映出来。
+在受支持的机型上，固件会将风扇最大转速限制在硬件实际能力之下。`fan_unlock` sysfs 属性可以解除该限制。它仅在经过验证的机型/BIOS 组合上暴露（见 `kernel_module/legion-laptop.c` 中的 `has_fan_unlock` 白名单）；在 Legion Pro 7 16IRX8H（BIOS KWCN54WW）上可将上限从约 4400 RPM 提升至约 7100 RPM，在 IdeaPad Gaming 3 15IMH05（BIOS EGCN34WW/EGCN41WW）上可将双风扇提升至约 6100–6900 RPM（使用驱动缓存状态读回，关闭后约 2–4.5 分钟平滑回落）。在 Legion Y530-15ICH（BIOS 8JCN56WW）上，同一固件调用用于切换 Fn+Q 的“极速散热”模式（双风扇约 4000 RPM）；该机型的 `fan_unlock` 读取的是固件实时状态，因此通过 Fn+Q 切换也会被反映出来。
 
 ```bash
 # 查看状态 / 启用 / 禁用

@@ -219,7 +219,7 @@ See [README.org](../extra/service/legiond/README.org)
 
 ## Lift the Firmware Fan Ceiling (fan unlock)
 
-On supported models the firmware caps the maximum fan speed below what the hardware can do. The `fan_unlock` sysfs attribute lifts this ceiling. It is only exposed on validated model/BIOS combinations (see the `has_fan_unlock` allowlist in `kernel_module/legion-laptop.c`); on the Legion Pro 7 16IRX8H (BIOS KWCN54WW) it raises the cap from ~4400 RPM to ~7100 RPM. On the Legion Y530-15ICH (BIOS 8JCN56WW) the same firmware call switches the Fn+Q "extreme cooling" mode (both fans to ~4000 RPM); there `fan_unlock` reads the live firmware state, so a toggle via Fn+Q is reported as well.
+On supported models the firmware caps the maximum fan speed below what the hardware can do. The `fan_unlock` sysfs attribute lifts this ceiling. It is only exposed on validated model/BIOS combinations (see the `has_fan_unlock` allowlist in `kernel_module/legion-laptop.c`); on the Legion Pro 7 16IRX8H (BIOS KWCN54WW) it raises the cap from ~4400 RPM to ~7100 RPM, and on the IdeaPad Gaming 3 15IMH05 (BIOS EGCN34WW/EGCN41WW) it boosts both fans to ~6100–6900 RPM (with cached state read-back and a ~2–4.5 min ramp-down after disabling). On the Legion Y530-15ICH (BIOS 8JCN56WW) the same firmware call switches the Fn+Q "extreme cooling" mode (both fans to ~4000 RPM); there `fan_unlock` reads the live firmware state, so a toggle via Fn+Q is reported as well.
 
 ```bash
 # Check status / enable / disable

@@ -727,13 +727,22 @@ static const struct ec_register_offsets ec_register_offsets_n0cn = {
 // (issue #257). ERAX @0xFF00D400 maps to EC 0xC400..0xC4FF: FANS @0xC406 and
 // FA2S @0xC4FE count in units of 100 RPM, SPMO is bits 0-3 of 0xC41D, and
 // CPUT @0xC4B0 / GPUT @0xC4B4 are degrees Celsius (read by DPTF in SSDT1).
-// On v0 offsets 0xC5E0..0xC5E3 returned bogus 0/8960 RPM while ACPI/WMI read
-// 2600/2400 RPM, 0xC420 read 0 in performance mode, and 0xC535 read size 0.
+// The ecmemory/ecmemoryram dumps on EGCN34WW confirm the IdeaPad-style 8-point
+// fan table: CPU step-up/down temps at 0xC550/0xC590, GPU temps at
+// 0xC5C0/0xC5D0 (each repeated 8 bytes later), fan 1/2 speeds (x100 RPM) at
+// 0xC5A0/0xC5A8, and active curve point at 0xC5B6 (matching 0xC5B4/0xC5B5).
 static const struct ec_register_offsets ec_register_offsets_egcn = {
 	.ECHIPID1 = 0x2000,
 	.ECHIPID2 = 0x2001,
 	.ECHIPVER = 0x2002,
 	.ECDEBUG = 0x2003,
+	.EXT_FAN_CUR_POINT = 0xC5B6,
+	.EXT_FAN1_BASE = 0xC5A0,
+	.EXT_FAN2_BASE = 0xC5A8,
+	.EXT_CPU_TEMP = 0xC550,
+	.EXT_CPU_TEMP_HYST = 0xC590,
+	.EXT_GPU_TEMP = 0xC5C0,
+	.EXT_GPU_TEMP_HYST = 0xC5D0,
 	.EXT_FAN1_RPM_LSB = 0xC406,
 	.EXT_FAN2_RPM_LSB = 0xC4FE,
 	.EXT_POWERMODE = 0xC41D,
@@ -1749,16 +1758,20 @@ static const struct model_config model_fccn = {
 //   (CPU/GPU temp) are Return (Zero) stubs, so temperatures come from EC0
 //   CPUT (0xC4B0) and GPUT (0xC4B4) via ACPI (confirmed in DPTF SSDT1).
 // - WMAA 0x0C (IsSupportFanCooling) returns Zero, while 0x0D issues
-//   NCMD(0x59, 0x77/0x76) and 0x14 reads FCST & 1 (0xC439) as on 8JCN/KWCN;
-//   has_fan_unlock stays false until hardware testing confirms 0x0D acts on
-//   the EC rather than being a no-op.
+//   NCMD(0x59, 0x77/0x76) as on 8JCN/KWCN. Hardware validation on both
+//   EGCN34WW (3400/3200 -> 6100/5900 RPM, ~2 min decay) and EGCN41WW
+//   (2800/2600 -> 6900/6400 RPM, ~4.5 min decay) confirmed 0x0D works and
+//   reverts cleanly without reboot, while WMAA 0x14 (FCST & 1) stays 0x0
+//   regardless of state -> has_fan_unlock = true, has_fan_unlock_readback =
+//   false (cached driver state).
 // - No LENOVO_FAN_METHOD, LENOVO_OTHER_METHOD, LENOVO_FAN_TABLE_DATA, CPU/GPU
 //   Method or KBBACKLIGHT WMI GUIDs exist in the DSDT or any of the 13 SSDTs:
 //   fan_fullspeed, fan_maxspeed, OC controls and WMI lights are disabled.
 //   The single-color keyboard backlight is driven by ideapad-laptop (VPC2004).
-// - The v0 EC fan curve (0xC535) reads size 0 and minifancurve (0xC536) is
-//   invalid; the EC fan table layout has not been verified from an ecmemory
-//   dump yet, so fancurve stays NO_ACCESS.
+// - The EGCN34WW ecmemory/ecmemoryram dumps match the IdeaPad 8-point EC2
+//   table (0xC550..0xC5DF, update counters 0xC5FE/0xC5FF), so reads use
+//   ACCESS_METHOD_EC2; writes stay gated behind fancurve_write_unvalidated
+//   until tested on hardware with allow_unvalidated_fancurve=1.
 // - EC0 lives at \_SB.PCI0.LPCB.EC0 (L19663) with ERAX @0xFF00D400 (L19716)
 //   and ECB2 @0xFF00D520 (L19709); VPC0 (L20763) exposes _STA/_CFG, GBMD/SBMC
 //   (QCHO bit 0x04, BTSM bit 0x20) and HALS/SALS (FnLock bit 0x0400, 0x0E/0F).
@@ -1775,7 +1788,8 @@ static const struct model_config model_egcn = {
 	.access_method_keyboard = ACCESS_METHOD_NO_ACCESS,
 	.access_method_fanspeed = ACCESS_METHOD_WMI,
 	.access_method_temperature = ACCESS_METHOD_ACPI,
-	.access_method_fancurve = ACCESS_METHOD_NO_ACCESS,
+	.access_method_fancurve = ACCESS_METHOD_EC2,
+	.fancurve_write_unvalidated = true,
 	.access_method_fanfullspeed = ACCESS_METHOD_NO_ACCESS,
 	.skip_ic_temp = true,
 	.skip_oc_controls = true,
@@ -1801,7 +1815,8 @@ static const struct model_config model_egcn = {
 				"\\_SB.PCI0.LPCB.EC0.VPC0.HALS",
 			[ACPI_PATH_WRITE_FNLOCK] =
 				"\\_SB.PCI0.LPCB.EC0.VPC0.SALS" },
-	.has_fan_unlock = false,
+	.has_fan_unlock = true,
+	.has_fan_unlock_readback = false,
 	.has_fn_lock = true,
 };
 
