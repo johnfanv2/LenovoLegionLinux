@@ -2,8 +2,11 @@
 # Copyright 1999-2024 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
-start() {
-    ebegin "setting legion cpu governor"
-    /usr/bin/legiond-ctl cpuset
-    eend $?
+description="Periodically reapply legiond CPU settings"
+command="/usr/bin/legiond-cpuset.sh"
+command_background=true
+pidfile="/run/legiond-cpuset.pid"
+
+depend() {
+	need legiond
 }

@@ -167,7 +167,7 @@ With the GUI, enable or disable the mini fan curve by checking or unchecking `Mi
 
 ## Lenovo Legion Laptop Support Daemon(legiond)
 
-The LLL daemon (`legiond`) is a small C program (see [extra/service/legiond](../extra/service/legiond/)) supported on Systemd and OpenRC (experimental).
+The LLL daemon (`legiond`) is a small C program (see [extra/service/legiond](../extra/service/legiond/)) with no systemd dependency; service files and GUI integration are provided for **systemd**, **OpenRC**, **runit**, and **dinit**.
 If you install LLL manually (not through the package manager), you need to build `legiond` yourself (`make` in [extra/service/legiond](../extra/service/legiond/), requires `libinih`) and install the binaries, service files, and example profiles — see [README.org](../extra/service/legiond/README.org) for the setup.
 
 This daemon automatically switches between the fan profiles set in the GUI depending on the power mode and whether the laptop is plugged in or not.
@@ -189,7 +189,7 @@ Example profiles are [here](../extra/service/profiles) can also be set via the g
 3 - Set all the profiles
 4 - Go to the `Automation` tab and enable the option `Lenovo Legion Laptop Support Daemon Enable`
 
-This systemd service also have extras features that can be activated by editing [legiond.ini](../extra/service/legiond.ini) located /etc/legion_linux/legiond.ini:
+The `legiond` service also has extra features that can be activated by editing [legiond.ini](../extra/service/legiond.ini) located at `/etc/legion_linux/legiond.ini`:
 
 - cpu_control - activate use of RyzenADJ on AMD or undervolt on Intel to make custom cpu setting for each power mode
   - bat_bp - Custom Cpu setting for custom mode on battery
@@ -213,7 +213,7 @@ This systemd service also have extras features that can be activated by editing 
   - Note: The default values in the `legiond.ini` file are from RTX 3070
 
 NOTE: `legiond` watches power-state and power-profile changes directly via inotify, so it no longer depends on `acpid.service`.
-If your CPU tweaks often get reset to default, enable `legiond-cpuset.timer` to override it.
+If your CPU tweaks often get reset to default, enable `legiond-cpuset.timer` (systemd) or the `legiond-cpuset` service (OpenRC / runit / dinit) to override it.
 
 See [README.org](../extra/service/legiond/README.org)
 

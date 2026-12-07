@@ -1624,9 +1624,8 @@ class AutomationTab(QWidget):
         self.options_layout.addWidget(self.note_label, 4)
 
         self.note_openrc_label = QLabel(
-            "OpenRC service are available but need to be enable manually!\n"
-            "They are install automatically on gentoo base distro!\n"
-            "To get the files go to extra/service in the repo.\n"
+            "Service files for systemd, OpenRC, runit, and dinit are provided under extra/service.\n"
+            "See extra/service/legiond/README.org for installation instructions."
         )
         self.options_layout.addWidget(self.note_openrc_label, 4)
 

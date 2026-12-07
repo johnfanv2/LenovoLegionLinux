@@ -1,0 +1,4 @@
+type            = process
+command         = /usr/bin/legiond
+smooth-recovery = true
+depends-on      = local.target

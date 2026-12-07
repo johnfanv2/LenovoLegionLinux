@@ -171,7 +171,7 @@ echo balanced-performance > /sys/firmware/acpi/platform_profile
 
 ## Lenovo Legion Linux 守护进程（legiond）
 
-LLL 守护进程（`legiond`）是一个小型 C 程序（见 [extra/service/legiond](../../extra/service/legiond/)），支持 Systemd 和 OpenRC（实验性）。  
+LLL 守护进程（`legiond`）是一个无 systemd 依赖的小型 C 程序（见 [extra/service/legiond](../../extra/service/legiond/)），提供 **systemd**、**OpenRC**、**runit** 和 **dinit** 的服务文件与 GUI 集成支持。  
 如果你是手动安装 LLL（不是通过包管理器），需要自行编译 `legiond`（在 [extra/service/legiond](../../extra/service/legiond/) 目录下运行 `make`，依赖 `libinih`），并手动安装二进制文件、service 文件和示例配置 —— 具体步骤见 [README.org](../../extra/service/legiond/README.org)。
 
 该守护进程可以根据电源模式和是否插电，自动切换 GUI 中设定的风扇曲线配置文件。  
@@ -194,7 +194,7 @@ LLL 守护进程（`legiond`）是一个小型 C 程序（见 [extra/service/leg
 3. 依次设置好所有配置文件
 4. 进入 `Automation` 标签，启用 `Lenovo Legion Laptop Support Daemon Enable` 选项
 
-此 systemd 服务还支持通过编辑 `/etc/legion_linux/legiond.ini`（即 [legiond.ini](../../extra/service/legiond.ini)）激活以下附加功能：
+`legiond` 服务还支持通过编辑 `/etc/legion_linux/legiond.ini`（即 [legiond.ini](../../extra/service/legiond.ini)）激活以下附加功能：
 
 - cpu_control - 启用 AMD 下的 RyzenADJ 或 Intel 的降压功能，根据电源模式自定义 CPU 设置
   - bat_bp - 电池自定义模式下 CPU 设置
@@ -218,7 +218,7 @@ LLL 守护进程（`legiond`）是一个小型 C 程序（见 [extra/service/leg
   - 注意：`legiond.ini` 文件中的默认值来自 RTX 3070
 
 注意：`legiond` 现在通过 inotify 直接监听电源状态/电源配置的变化，不再依赖 `acpid.service`。  
-如果你的 CPU 调优经常被重置为默认值，请启用 `legiond-cpuset.timer` 来覆盖它。
+如果你的 CPU 调优经常被重置为默认值，请启用 `legiond-cpuset.timer`（systemd）或 `legiond-cpuset` 服务（OpenRC / runit / dinit）来覆盖它。
 
 详细见 [README.org](../../extra/service/legiond/README.org)
 

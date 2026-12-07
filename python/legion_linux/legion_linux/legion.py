@@ -820,44 +820,148 @@ class BoolCommandFeature(CommandFeature):
         raise NotImplementedError()
 
 
-class SystemDServiceFeature(BoolCommandFeature):
-    def __init__(self, servicename):
+RUNIT_SV_DIRS = ("/etc/sv", "/etc/runit/sv")
+RUNIT_ACTIVE_DIRS = ("/var/service", "/run/runit/service")
+_INIT_AUTO = "auto"
+
+
+def detect_init_system() -> Optional[str]:
+    if os.path.isdir("/run/systemd/system") and shutil.which("systemctl"):
+        return "systemd"
+    if os.path.isdir("/run/openrc") and shutil.which("rc-service") and shutil.which("rc-update"):
+        return "openrc"
+    if (os.path.isdir("/run/runit") or any(os.path.isdir(d) for d in RUNIT_ACTIVE_DIRS)) and shutil.which("sv"):
+        return "runit"
+    if (os.path.exists("/run/dinitctl") or os.path.isdir("/run/dinit")) and shutil.which("dinitctl"):
+        return "dinit"
+    return None
+
+
+class ServiceFeature(BoolCommandFeature):
+    def __init__(
+        self,
+        servicename: str,
+        init_services: Optional[Dict[str, str]] = None,
+        init_system: Optional[str] = _INIT_AUTO,
+    ):
         super().__init__([])
-        self.status_cmd = f"systemctl status {servicename}"
-        self.stop_cmd = f"systemctl stop {servicename}"
-        self.start_cmd = f"systemctl start {servicename}"
-        self.enable_cmd = f"systemctl enable {servicename}"
-        self.disable_cmd = f"systemctl disable {servicename}"
-        self.read_cmd = f"systemctl is-active {servicename}"
+        self.init_system = detect_init_system() if init_system == _INIT_AUTO else init_system
+        services = init_services or {}
+        self.servicename = services.get(self.init_system, servicename) if self.init_system else servicename
         self._exists = self._does_service_exists()
 
-    def _does_service_exists(self):
-        _, returncode = self._exec_cmd(self.status_cmd)
-        return returncode != 4
+    def _runit_available_path(self) -> Optional[str]:
+        for base in RUNIT_SV_DIRS:
+            candidate = os.path.join(base, self.servicename)
+            if os.path.isdir(candidate):
+                return candidate
+        return None
 
-    def set(self, value: bool):
-        if value:
-            self._exec_cmd(self.start_cmd)
-            self._exec_cmd(self.enable_cmd)
-        else:
-            self._exec_cmd(self.stop_cmd)
-            self._exec_cmd(self.disable_cmd)
+    def _runit_active_path(self) -> Optional[str]:
+        for base in RUNIT_ACTIVE_DIRS:
+            candidate = os.path.join(base, self.servicename)
+            if os.path.exists(candidate) or os.path.islink(candidate):
+                return candidate
+        return None
 
-    def get(self) -> bool:
-        if self.exists():
-            _, returncode = self._exec_cmd(self.read_cmd)
+    def _does_service_exists(self) -> bool:
+        if self.init_system == "systemd":
+            _, returncode = self._exec_cmd(f"systemctl status {self.servicename}")
+            return returncode not in (4, 127)
+        if self.init_system == "openrc":
+            _, returncode = self._exec_cmd(f"rc-service -e {self.servicename}")
             return returncode == 0
+        if self.init_system == "runit":
+            return self._runit_active_path() is not None or self._runit_available_path() is not None
+        if self.init_system == "dinit":
+            output, returncode = self._exec_cmd(f"dinitctl status {self.servicename}")
+            return returncode == 0 or "Service:" in output
         return False
 
+    def _set_runit(self, value: bool):
+        active = self._runit_active_path()
+        available = self._runit_available_path()
+        if value:
+            if active is None and available is not None:
+                for base in RUNIT_ACTIVE_DIRS:
+                    if os.path.isdir(base):
+                        target = os.path.join(base, self.servicename)
+                        os.symlink(available, target)
+                        active = target
+                        break
+            if active is not None:
+                self._exec_cmd(f"sv up {active}")
+        elif active is not None:
+            self._exec_cmd(f"sv down {active}")
+            if os.path.islink(active) and available is not None:
+                os.unlink(active)
 
-class PowerProfilesDaemonService(SystemDServiceFeature):
+    def set(self, value: bool):
+        if not self.exists():
+            return
+        if self.init_system == "systemd":
+            cmds = (
+                (f"systemctl start {self.servicename}", f"systemctl enable {self.servicename}")
+                if value
+                else (f"systemctl stop {self.servicename}", f"systemctl disable {self.servicename}")
+            )
+            for cmd in cmds:
+                self._exec_cmd(cmd)
+        elif self.init_system == "openrc":
+            cmds = (
+                (f"rc-service {self.servicename} start", f"rc-update add {self.servicename} default")
+                if value
+                else (f"rc-service {self.servicename} stop", f"rc-update del {self.servicename} default")
+            )
+            for cmd in cmds:
+                self._exec_cmd(cmd)
+        elif self.init_system == "runit":
+            self._set_runit(value)
+        elif self.init_system == "dinit":
+            cmds = (
+                (f"dinitctl start {self.servicename}", f"dinitctl enable {self.servicename}")
+                if value
+                else (f"dinitctl stop {self.servicename}", f"dinitctl disable {self.servicename}")
+            )
+            for cmd in cmds:
+                self._exec_cmd(cmd)
+
+    def get(self) -> bool:
+        if not self.exists():
+            return False
+        if self.init_system == "runit":
+            active = self._runit_active_path()
+            if active is None:
+                return False
+            output, returncode = self._exec_cmd(f"sv status {active}")
+            return returncode == 0 and output.lstrip().startswith("run:")
+        check_cmds = {
+            "systemd": f"systemctl is-active {self.servicename}",
+            "openrc": f"rc-service {self.servicename} status",
+            "dinit": f"dinitctl is-started {self.servicename}",
+        }
+        cmd = check_cmds.get(self.init_system or "")
+        if cmd is None:
+            return False
+        _, returncode = self._exec_cmd(cmd)
+        return returncode == 0
+
+
+class SystemDServiceFeature(ServiceFeature):
+    pass
+
+
+class PowerProfilesDaemonService(ServiceFeature):
     def __init__(self):
         super().__init__("power-profiles-daemon")
 
 
-class LenovoLegionLaptopSupportService(SystemDServiceFeature):
+class LenovoLegionLaptopSupportService(ServiceFeature):
     def __init__(self):
-        super().__init__("legiond.service legiond-onresume.service legiond-cpuset.service legiond-cpuset.timer")
+        super().__init__(
+            "legiond.service legiond-onresume.service legiond-cpuset.service legiond-cpuset.timer",
+            init_services={"openrc": "legiond", "runit": "legiond", "dinit": "legiond"},
+        )
 
 
 # Models whose WMI3 fan curve takes level indices 0-10 instead of percentages

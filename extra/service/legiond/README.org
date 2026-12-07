@@ -72,29 +72,75 @@ effect there; outside custom mode they can differ from the enforced MMIO
 limit.
 * How it works
 ~legiond~ is divided into two parts, ~legiond~ and ~legiond-ctl~.
-~legiond~ is running as a ~systemd.service~, ~legiond-ctl~ is a bridge between ~legiond-cpuset.service~ and ~legiond-resume.service~ with ~legiond.service~.
+~legiond~ itself has no init-system dependency (it only needs ~libinih~ and standard Linux ~inotify~/Unix sockets), so it can run under systemd, OpenRC, runit, or dinit.
+~legiond-ctl~ is a bridge between the periodic ~cpuset~ task / sleep-resume hook and the running ~legiond~ daemon via [[https://en.wikipedia.org/wiki/Unix_domain_socket][Unix domain socket]].
 
-~legiond-cli~ send request to ~legiond~ via [[https://en.wikipedia.org/wiki/Unix_domain_socket][Unix domain socket]].
-
-~legiond~ also check if power-state or power-profile change and automatically reload the config
+~legiond~ also watches power-state and power-profile files via ~inotify~ and automatically reloads and applies the matching preset.
 
 * Configuration
+Build and install the binaries and default configuration:
 #+begin_src shell
-sudo cp /usr/share/legion_linux/{*.yaml,legiond.ini} /etc/legion_linux/
+make -C extra/service/legiond
+sudo install -Dm755 extra/service/legiond/legiond /usr/bin/legiond
+sudo install -Dm755 extra/service/legiond/legiond-ctl /usr/bin/legiond-ctl
+sudo install -Dm755 extra/service/legiond-cpuset.sh /usr/bin/legiond-cpuset.sh
+sudo install -d /etc/legion_linux
+sudo cp extra/service/legiond.ini extra/service/profiles/*.yaml /etc/legion_linux/
 #+end_src
 
-Edit fancurve profile ~.yaml~ to fit your needs.
-
-Modify ~/etc/legion_linux/legiond.ini~ with your favorate editor.
+Edit fancurve profile ~.yaml~ files and ~/etc/legion_linux/legiond.ini~ to fit your needs.
 
 The GPU tools are located at ~/opt/bin/nvidia-smi~ (nvidia) and
 ~/opt/bin/rocm-smi~ (radeon) by default. If installed elsewhere, override the
 ~nvidia_smi_path~ / ~rocm_smi_path~ options under the ~main~ section of
 ~legiond.ini~.
 
-Enable ~systemd.service~:
+** systemd
 #+begin_src shell
-systemctl enable --now legiond.service legiond-onresume.service legiond-cpuset.timer
+sudo install -Dm644 extra/service/legiond.service /etc/systemd/system/legiond.service
+sudo install -Dm644 extra/service/legiond-onresume.service /etc/systemd/system/legiond-onresume.service
+sudo install -Dm644 extra/service/legiond-cpuset.service /etc/systemd/system/legiond-cpuset.service
+sudo install -Dm644 extra/service/legiond-cpuset.timer /etc/systemd/system/legiond-cpuset.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now legiond.service legiond-onresume.service legiond-cpuset.timer
+#+end_src
+
+** OpenRC (Gentoo, Artix, etc.)
+#+begin_src shell
+sudo install -Dm755 extra/service/legiond.initd /etc/init.d/legiond
+sudo install -Dm755 extra/service/legiond-cpuset.initd /etc/init.d/legiond-cpuset
+# Optional resume hook (for elogind):
+sudo install -Dm755 extra/service/legiond-onresume.sh /lib/elogind/system-sleep/50-legiond.sh
+sudo rc-update add legiond default
+sudo rc-service legiond start
+# Optional periodic CPU/power-limit reapply (every 30s):
+sudo rc-update add legiond-cpuset default
+sudo rc-service legiond-cpuset start
+#+end_src
+
+** runit (Void Linux, Artix, etc.)
+#+begin_src shell
+# Void Linux uses /etc/sv and /var/service (Artix uses /etc/runit/sv and /run/runit/service)
+sudo install -Dm755 extra/service/runit/legiond/run /etc/sv/legiond/run
+sudo install -Dm755 extra/service/runit/legiond-cpuset/run /etc/sv/legiond-cpuset/run
+# Optional resume hook (Void zzz or elogind):
+sudo install -Dm755 extra/service/legiond-onresume.sh /etc/zzz.d/resume/50-legiond.sh
+sudo ln -s /etc/sv/legiond /var/service/
+# Optional periodic CPU/power-limit reapply:
+sudo ln -s /etc/sv/legiond-cpuset /var/service/
+#+end_src
+
+** dinit (Artix, Chimera Linux, etc.)
+#+begin_src shell
+sudo install -Dm644 extra/service/dinit/legiond /etc/dinit.d/legiond
+sudo install -Dm644 extra/service/dinit/legiond-cpuset /etc/dinit.d/legiond-cpuset
+# Optional resume hook (elogind):
+sudo install -Dm755 extra/service/legiond-onresume.sh /lib/elogind/system-sleep/50-legiond.sh
+sudo dinitctl enable legiond
+sudo dinitctl start legiond
+# Optional periodic CPU/power-limit reapply:
+sudo dinitctl enable legiond-cpuset
+sudo dinitctl start legiond-cpuset
 #+end_src
 * ~TODO~
 - [X] fancurve control

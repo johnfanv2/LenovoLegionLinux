@@ -1,0 +1,4 @@
+type            = process
+command         = /usr/bin/legiond-cpuset.sh
+smooth-recovery = true
+depends-on      = legiond
