@@ -1768,10 +1768,12 @@ static const struct model_config model_fccn = {
 //   Method or KBBACKLIGHT WMI GUIDs exist in the DSDT or any of the 13 SSDTs:
 //   fan_fullspeed, fan_maxspeed, OC controls and WMI lights are disabled.
 //   The single-color keyboard backlight is driven by ideapad-laptop (VPC2004).
-// - The EGCN34WW ecmemory/ecmemoryram dumps match the IdeaPad 8-point EC2
-//   table (0xC550..0xC5DF, update counters 0xC5FE/0xC5FF), so reads use
-//   ACCESS_METHOD_EC2; writes stay gated behind fancurve_write_unvalidated
-//   until tested on hardware with allow_unvalidated_fancurve=1.
+// - The EGCN34WW/EGCN41WW ecmemory/ecmemoryram dumps match the IdeaPad 8-point
+//   EC2 table (0xC550..0xC5DF), so reads use ACCESS_METHOD_EC2. On EGCN41WW
+//   (WMI powermode 3, allow_unvalidated_fancurve=1), EC RAM writes read back
+//   immediately inside ec_write_fancurve_ideapad() but the EC firmware
+//   restores the stock table before the next userspace read, so writes stay
+//   gated behind fancurve_write_unvalidated (read-only by default).
 // - EC0 lives at \_SB.PCI0.LPCB.EC0 (L19663) with ERAX @0xFF00D400 (L19716)
 //   and ECB2 @0xFF00D520 (L19709); VPC0 (L20763) exposes _STA/_CFG, GBMD/SBMC
 //   (QCHO bit 0x04, BTSM bit 0x20) and HALS/SALS (FnLock bit 0x0400, 0x0E/0F).

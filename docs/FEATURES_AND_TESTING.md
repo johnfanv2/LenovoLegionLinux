@@ -1756,18 +1756,28 @@ issue #257):
   `0xFF00D520`), not `0xFE00D400`.
 - Fan unlock (`WMAA 0x0D`): validated on both EGCN34WW (3400/3200 ->
   6100/5900 RPM, ~2 min smooth decay after disable) and EGCN41WW
-  (2800/2600 -> 6900/6400 RPM, ~4.5 min smooth decay after disable) in
-  issue #257. `WMAA(0x14)` (`FCST & 1`) remains `0x0` regardless of
-  state on both BIOS versions, so `has_fan_unlock = true` is enabled
-  with `has_fan_unlock_readback = false` (reads return the cached driver
-  state; go by fan RPM for live status).
-- Fan curve (`ACCESS_METHOD_EC2`): the EGCN34WW `ecmemory`/`ecmemoryram`
-  dumps match the IdeaPad 8-point EC fan table (`0xC550`/`0xC590` CPU
-  step-up/down temps, `0xC5C0`/`0xC5D0` GPU temps, `0xC5A0`/`0xC5A8`
-  fan 1/2 speeds in x100 RPM, `0xC5B6` active point, `0xC5FE`/`0xC5FF`
-  update counters). Reading the 8-point curve is enabled by default;
-  writes stay gated behind `fancurve_write_unvalidated = true`
-  (`allow_unvalidated_fancurve=1` to opt in and test).
+  (2800/2600 -> 6900/6400 RPM, ~4.5-5 min smooth decay after disable) in
+  issue #257, including directly via the driver's `fan_unlock` sysfs
+  attribute on EGCN41WW. `WMAA(0x14)` (`FCST & 1`) remains `0x0`
+  regardless of state on both BIOS versions, so `has_fan_unlock = true`
+  is enabled with `has_fan_unlock_readback = false` (reads return the
+  cached driver state; go by fan RPM for live status). During a cool/idle
+  run on EGCN41WW (CPU 34-43 °C), the fans ramped down to 0 RPM below
+  ~40 °C and restarted at point 2 (1600/1400 RPM), confirming the EC2
+  table's point 1 (`0` RPM <= 40 °C) is honored.
+- Fan curve (`ACCESS_METHOD_EC2`): the EGCN34WW and EGCN41WW
+  `ecmemory`/`ecmemoryram` dumps match the IdeaPad 8-point EC fan table
+  (`0xC550`/`0xC590` CPU step-up/down temps, `0xC5C0`/`0xC5D0` GPU
+  temps, `0xC5A0`/`0xC5A8` fan 1/2 speeds in x100 RPM, `0xC5B6` active
+  point). Reading the 8-point curve is enabled by default. On EGCN41WW
+  (in WMI powermode 3), writes tested with `allow_unvalidated_fancurve=1`
+  did **not** persist: `ec_write_fancurve_ideapad()` read back the new
+  speed immediately (`Writing fan1: 20; reading fan1: 20`), confirming
+  the EC RAM write succeeded, but the EC firmware restored the stock
+  table (`0xC550..0xC5DF`) before the next userspace read (both
+  `pwm1_auto_point2_temp` and `pwm1_auto_point2_pwm` reverted). Writes
+  therefore stay gated behind `fancurve_write_unvalidated = true`
+  (read-only by default; `-EPERM` without `allow_unvalidated_fancurve=1`).
 
 Verification on EGCN hardware:
 
@@ -1776,16 +1786,13 @@ sudo dmesg | grep -i legion
 sensors                                       # legion_hwmon: fan1, fan2, CPU/GPU temps
 sudo cat /sys/kernel/debug/legion/fancurve    # verify 8-point EC2 fan table, ACPI CFG=0, rapidcharge=0
 sudo legion_cli fan-unlock-enable             # ~6100-6900 RPM on EGCN34WW/EGCN41WW
-sudo legion_cli fan-unlock-disable            # smooth decay (~2-4.5 min back to auto)
+sudo legion_cli fan-unlock-disable            # smooth decay (~2-5 min back to auto)
 ```
 
-To test EC2 fan-curve writes (requires loading with
-`allow_unvalidated_fancurve=1`):
-
-```bash
-sudo modprobe -r legion_laptop
-sudo modprobe legion_laptop allow_unvalidated_fancurve=1
-```
+EC2 fan-curve writes remain gated behind `allow_unvalidated_fancurve=1`
+(read-only by default; verified `-EPERM` without the parameter, and
+writes in powermode 3 on EGCN41WW are immediately overwritten back to
+stock by the EC).
 
 ## Legion Pro 5 16ARX8 (82WM, LPCN)
 

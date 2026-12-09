@@ -653,7 +653,8 @@ int main(void) {
      * power mode exists, so fan_fullspeed, fan_maxspeed and IC/target/OC/lock
      * controls stay hidden. Hardware testing on EGCN34WW/EGCN41WW validated
      * fan_unlock (cached state, WMAA 0x14 stays 0) and the IdeaPad 8-point EC2
-     * fan table layout (writes stay gated behind allow_unvalidated_fancurve). */
+     * fan table layout; EC2 writes on EGCN41WW are overwritten back to stock
+     * by the EC, so writes stay gated behind allow_unvalidated_fancurve. */
     priv.conf = &model_egcn;
     assert(priv.conf->registers == &ec_register_offsets_egcn);
     assert(priv.conf->embedded_controller_id == 0x8227);
