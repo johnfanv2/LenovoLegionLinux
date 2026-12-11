@@ -11,8 +11,12 @@ logging state carries over between calls exactly as it does in legiond:
 
   sync 0|1                   cpu_powerlimit_sync
   bat PL1 PL2                [cpu_powerlimit] bat_pl1 / bat_pl2
-  double_p PL1 PL2 T0 T1     double_ac_p_pl / double_ac_p_temp, SEN3,SEN4, hyst 3
+  ac MODE PL1 PL2            [cpu_powerlimit] ac_{q,b,p,e}_pl (MODE 0..3)
+  hyst C                     [cpu_powerlimit] double_hysteresis
+  double_p PL1 PL2 T0 T1     double_ac_p_pl / double_ac_p_temp, SEN3,SEN4
+  double_p1 PL1 PL2 T0       single-sensor double_ac_p_pl/temp, SEN3 only
   write FILE TEXT            replace FILE (relative to the fake root); \\n = newline
+  chmod MODE FILE            chmod FILE (octal, e.g. 444 for locked MSR)
   rm FILE                    remove FILE
   mv FROM TO                 rename (e.g. hide the whole MMIO zone)
   call STATE                 set_cpu_powerlimit(STATE), prints "=> result R"
@@ -20,6 +24,7 @@ logging state carries over between calls exactly as it does in legiond:
   find NAME                  find_legion_attr(), prints "=> found PATH" or "=> found -"
 """
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -71,6 +76,14 @@ int main(void)
 		} else if (strcmp(cmd, "bat") == 0) {
 			config.powerlimit_bat_pl1 = atoi(a);
 			config.powerlimit_bat_pl2 = atoi(b);
+		} else if (strcmp(cmd, "ac") == 0) {
+			int idx = atoi(a);
+			if (idx >= 0 && idx < 4)
+				sscanf(b, "%u %u",
+				       &config.powerlimit_ac_pl[idx][0],
+				       &config.powerlimit_ac_pl[idx][1]);
+		} else if (strcmp(cmd, "hyst") == 0) {
+			config.powerlimit_double_hysteresis = atoi(a);
 		} else if (strcmp(cmd, "double_p") == 0) {
 			strcpy(config.powerlimit_double_sensor[0], "SEN3");
 			strcpy(config.powerlimit_double_sensor[1], "SEN4");
@@ -79,8 +92,21 @@ int main(void)
 			       &config.powerlimit_double_pl[POWERLIMIT_P][1],
 			       &config.powerlimit_double_temp[POWERLIMIT_P][0],
 			       &config.powerlimit_double_temp[POWERLIMIT_P][1]);
+		} else if (strcmp(cmd, "double_p1") == 0) {
+			strcpy(config.powerlimit_double_sensor[0], "SEN3");
+			config.powerlimit_double_sensor[1][0] = '\0';
+			config.powerlimit_double_pl[POWERLIMIT_P][0] = atoi(a);
+			sscanf(b, "%u %u",
+			       &config.powerlimit_double_pl[POWERLIMIT_P][1],
+			       &config.powerlimit_double_temp[POWERLIMIT_P][0]);
+			config.powerlimit_double_temp[POWERLIMIT_P][1] = 0;
 		} else if (strcmp(cmd, "write") == 0) {
 			put(a, b);
+		} else if (strcmp(cmd, "chmod") == 0) {
+			char path[PATH_MAX];
+
+			snprintf(path, sizeof(path), "%s/%s", FAKE, b);
+			chmod(path, (mode_t)strtoul(a, NULL, 8));
 		} else if (strcmp(cmd, "rm") == 0) {
 			char path[PATH_MAX];
 
@@ -114,6 +140,38 @@ int main(void)
 }
 """
 
+PARSECONF_HARNESS = r"""
+#include "modules/parseconf.c"
+#include <stdio.h>
+
+int main(void)
+{
+	LEGIOND_CONFIG cfg = { 0 };
+	if (parseconf(&cfg) != 0) {
+		printf("parse_ok=false\n");
+		return 0;
+	}
+	printf("parse_ok=true\n");
+	printf("ac_q=%u,%u\n", cfg.powerlimit_ac_pl[POWERLIMIT_Q][0],
+	       cfg.powerlimit_ac_pl[POWERLIMIT_Q][1]);
+	printf("ac_b=%u,%u\n", cfg.powerlimit_ac_pl[POWERLIMIT_B][0],
+	       cfg.powerlimit_ac_pl[POWERLIMIT_B][1]);
+	printf("ac_p=%u,%u\n", cfg.powerlimit_ac_pl[POWERLIMIT_P][0],
+	       cfg.powerlimit_ac_pl[POWERLIMIT_P][1]);
+	printf("ac_e=%u,%u\n", cfg.powerlimit_ac_pl[POWERLIMIT_E][0],
+	       cfg.powerlimit_ac_pl[POWERLIMIT_E][1]);
+	printf("sensors=%s|%s\n", cfg.powerlimit_double_sensor[0],
+	       cfg.powerlimit_double_sensor[1]);
+	printf("hyst=%u\n", cfg.powerlimit_double_hysteresis);
+	printf("double_p_pl=%u,%u\n", cfg.powerlimit_double_pl[POWERLIMIT_P][0],
+	       cfg.powerlimit_double_pl[POWERLIMIT_P][1]);
+	printf("double_p_temp=%u,%u\n",
+	       cfg.powerlimit_double_temp[POWERLIMIT_P][0],
+	       cfg.powerlimit_double_temp[POWERLIMIT_P][1]);
+	return 0;
+}
+"""
+
 DEFAULTS_PL1 = "low-power:55 balanced:90 performance:145 max-power:160 custom:90\n"
 DEFAULTS_PL2 = "low-power:65 balanced:125 performance:190 max-power:205 custom:125\n"
 
@@ -142,6 +200,7 @@ class PowerLimitTest(unittest.TestCase):
                 f'-DFAKE="{cls.root}"',
                 f'-Dlegion_driver_path="{cls.root}/drv"',
                 f'-Drapl_mmio_path="{cls.root}/mmio"',
+                f'-Drapl_msr_path="{cls.root}/msr"',
                 f'-Dthermal_path="{cls.root}/thermal"',
                 "-o",
                 str(cls.binary),
@@ -192,10 +251,17 @@ class PowerLimitTest(unittest.TestCase):
         )
         return run.stdout.splitlines()
 
-    def limits(self):
+    def limits(self, zone="mmio"):
         return tuple(
-            int((self.root / "mmio" / f"constraint_{i}_power_limit_uw").read_text()) // 1_000_000 for i in (0, 1)
+            int((self.root / zone / f"constraint_{i}_power_limit_uw").read_text()) // 1_000_000 for i in (0, 1)
         )
+
+    def create_msr(self, pl1_w=75, pl2_w=135):
+        msr_dir = self.root / "msr"
+        msr_dir.mkdir(parents=True, exist_ok=True)
+        for index, name, watts in ((0, "long_term", pl1_w), (1, "short_term", pl2_w)):
+            (msr_dir / f"constraint_{index}_name").write_text(name + "\n")
+            (msr_dir / f"constraint_{index}_power_limit_uw").write_text(f"{watts * 1_000_000}\n")
 
     @staticmethod
     def logs(lines):
@@ -337,6 +403,193 @@ class PowerLimitTest(unittest.TestCase):
         )
         self.assertEqual(sum("the double target" in line for line in out), 2, out)
         self.assertEqual(self.limits(), (145, 190))
+
+    def test_ac_fallback_applies_when_driver_defaults_are_absent(self):
+        # J2CN / 82RF: no WMI CD01 capability data, so cpu_*_powerlimit_defaults are missing
+        self.device("legion", pl1=None, pl2=None)
+        for state, expected in ((AC_Q, (25, 45)), (AC_B, (70, 80)), (AC_P, (115, 135))):
+            with self.subTest(state=state):
+                out = self.run_script("sync 1", "ac 0 25 45", "ac 1 70 80", "ac 2 115 135", f"call {state}")
+                self.assertEqual(self.limits(), expected)
+                self.assertIn(f"cpu_powerlimit set to PL1 {expected[0]} W, PL2 {expected[1]} W", self.logs(out))
+        # custom mode is still left to the firmware
+        self.setUp()
+        self.device("legion", pl1=None, pl2=None)
+        self.run_script("sync 1", "ac 0 25 45", "ac 1 70 80", "ac 2 115 135", f"call {AC_BP}")
+        self.assertEqual(self.limits(), (30, 30))
+
+    def test_driver_defaults_win_over_ac_fallback_when_present(self):
+        self.run_script("sync 1", "ac 2 115 135", f"call {AC_P}")
+        self.assertEqual(self.limits(), (145, 190))
+
+    def test_implausible_configured_limits_are_skipped(self):
+        self.device("legion", pl1=None, pl2=None)
+        out = self.run_script("sync 1", "ac 2 115000000 135000000", f"call {AC_P}")
+        self.assertEqual(self.limits(), (30, 30))
+        self.assertIn("implausible", self.logs(out)[0])
+
+    def test_msr_rapl_is_raised_when_lower_and_never_lowered(self):
+        # J2CN boot state: MSR 75/135 W, MMIO 115/135 W
+        self.device("legion", pl1=None, pl2=None)
+        self.create_msr(pl1_w=75, pl2_w=135)
+        out = self.run_script(
+            "sync 1",
+            "ac 0 25 45",
+            "ac 2 115 135",
+            f"call {AC_Q}",
+            f"call {AC_P}",
+            f"call {AC_P}",
+            f"call {AC_Q}",
+        )
+        # Quiet leaves MSR untouched at 75/135; Performance raises MSR PL1 to 115;
+        # switching back to Quiet lowers MMIO to 25/45 without lowering MSR.
+        self.assertEqual(self.limits("mmio"), (25, 45))
+        self.assertEqual(self.limits("msr"), (115, 135))
+        msr_logs = [line for line in self.logs(out) if "raised MSR RAPL" in line]
+        self.assertEqual(msr_logs, ["cpu_powerlimit: raised MSR RAPL long_term to 115 W"])
+
+    def test_msr_rapl_raises_pl2_and_pl1_when_both_below_target(self):
+        self.create_msr(pl1_w=60, pl2_w=100)
+        self.run_script("sync 1", f"call {AC_P}")
+        self.assertEqual(self.limits("mmio"), (145, 190))
+        self.assertEqual(self.limits("msr"), (145, 190))
+
+    def test_msr_rapl_zero_constraint_is_not_enabled(self):
+        self.create_msr(pl1_w=0, pl2_w=0)
+        self.run_script("sync 1", f"call {AC_P}")
+        self.assertEqual(self.limits("mmio"), (145, 190))
+        self.assertEqual(self.limits("msr"), (0, 0))
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses chmod 444 permission checks")
+    def test_locked_msr_logs_once_and_still_writes_mmio(self):
+        self.create_msr(pl1_w=75, pl2_w=135)
+        out = self.run_script(
+            "sync 1",
+            "chmod 444 msr/constraint_0_power_limit_uw",
+            "chmod 444 msr/constraint_1_power_limit_uw",
+            f"call {AC_P}",
+            f"call {AC_P}",
+            f"call {AC_P}",
+        )
+        self.assertEqual(self.limits("mmio"), (145, 190))
+        self.assertEqual(self.limits("msr"), (75, 135))
+        self.assertEqual(out.count("=> result 0"), 3, out)
+        warn_lines = [line for line in self.logs(out) if "failed to raise MSR RAPL" in line]
+        self.assertEqual(len(warn_lines), 1, out)
+
+    def test_single_sensor_double_target_enters_and_leaves_with_hysteresis(self):
+        # J2CN: single sensor SEN3, double_ac_p_pl=60,115, double_ac_p_temp=65, hyst=1
+        self.device("legion", pl1=None, pl2=None)
+        out = self.run_script(
+            "sync 1",
+            "ac 2 115 135",
+            "hyst 1",
+            "double_p1 60 115 65",
+            f"call {AC_P}",
+            "write thermal/thermal_zone3/temp 65000",
+            f"call {AC_P}",
+            "write thermal/thermal_zone3/temp 64000",
+            f"call {AC_P}",
+            "write thermal/thermal_zone3/temp 63000",
+            f"call {AC_P}",
+        )
+        self.assertEqual(
+            [line for line in self.logs(out) if line.startswith("cpu_powerlimit set to")],
+            [
+                "cpu_powerlimit set to PL1 115 W, PL2 135 W",
+                "cpu_powerlimit set to PL1 60 W, PL2 115 W",
+                "cpu_powerlimit set to PL1 115 W, PL2 135 W",
+            ],
+        )
+        self.assertEqual(sum("the double target" in line for line in out), 2, out)
+        self.assertEqual(self.limits(), (115, 135))
+
+
+@unittest.skipIf(shutil.which("gcc") is None, "gcc is required to build the harness")
+class PowerLimitConfigParseTest(unittest.TestCase):
+    @staticmethod
+    def parse_ini(ini_text):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cfg = tmp_dir / "legiond.ini"
+            cfg.write_text(ini_text, encoding="utf-8")
+            src = tmp_dir / "parse_harness.c"
+            src.write_text(PARSECONF_HARNESS, encoding="utf-8")
+            binary = tmp_dir / "parse_harness"
+            build = subprocess.run(
+                [
+                    "gcc",
+                    "-std=gnu2x",
+                    "-Wall",
+                    "-Wextra",
+                    f"-I{LEGIOND_DIR}",
+                    f'-Dconfig_path="{cfg}"',
+                    "-o",
+                    str(binary),
+                    str(src),
+                    "-linih",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if build.returncode != 0:
+                if "ini.h" in build.stderr or "-linih" in build.stderr:
+                    raise unittest.SkipTest("libinih development headers not installed")
+                raise AssertionError(f"parseconf harness did not build:\n{build.stderr}")
+            run = subprocess.run([str(binary)], capture_output=True, text=True, check=True)
+            fields = {}
+            for line in run.stdout.splitlines():
+                if "=" in line:
+                    k, _, v = line.partition("=")
+                    fields[k.strip()] = v.strip()
+            return fields, run.stderr
+
+    def test_parses_j2cn_ac_fallback_and_single_sensor(self):
+        fields, err = self.parse_ini(
+            "[main]\n"
+            "cpu_powerlimit_sync=true\n"
+            "[cpu_powerlimit]\n"
+            "ac_q_pl=25,45\n"
+            "ac_b_pl=70,80\n"
+            "ac_p_pl=115,135\n"
+            "double_sensors=SEN3\n"
+            "double_hysteresis=1\n"
+            "double_ac_p_pl=60,115\n"
+            "double_ac_p_temp=65\n"
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(fields["parse_ok"], "true")
+        self.assertEqual(fields["ac_q"], "25,45")
+        self.assertEqual(fields["ac_b"], "70,80")
+        self.assertEqual(fields["ac_p"], "115,135")
+        self.assertEqual(fields["ac_e"], "0,0")
+        self.assertEqual(fields["sensors"], "SEN3|")
+        self.assertEqual(fields["hyst"], "1")
+        self.assertEqual(fields["double_p_pl"], "60,115")
+        self.assertEqual(fields["double_p_temp"], "65,0")
+
+    def test_parses_two_sensors_and_rejects_malformed_keys(self):
+        fields, err = self.parse_ini(
+            "[cpu_powerlimit]\n"
+            "ac_q_px=25,45\n"
+            "ac_b_pl=0,80\n"
+            "double_sensors=SEN3,SEN4\n"
+            "double_ac_p_temp=54,74\n"
+        )
+        self.assertEqual(fields["parse_ok"], "true")
+        self.assertIn("unknown config key [cpu_powerlimit] ac_q_px", err)
+        self.assertIn("needs two positive numbers", err)
+        self.assertEqual(fields["ac_b"], "0,0")
+        self.assertEqual(fields["sensors"], "SEN3|SEN4")
+        self.assertEqual(fields["double_p_temp"], "54,74")
+
+    def test_rejects_invalid_double_sensors(self):
+        for bad in ("SEN3,", "SEN3,SEN4,SEN5", ",SEN4", ""):
+            with self.subTest(value=bad):
+                fields, err = self.parse_ini(f"[cpu_powerlimit]\ndouble_sensors={bad}\n")
+                self.assertEqual(fields["sensors"], "|")
+                self.assertIn("double_sensors needs one or two", err)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@
 #ifndef rapl_mmio_path
 #define rapl_mmio_path "/sys/class/powercap/intel-rapl-mmio:0"
 #endif
+/* MSR RAPL zone: raised when lower than the target so it does not cap MMIO */
+#ifndef rapl_msr_path
+#define rapl_msr_path "/sys/class/powercap/intel-rapl:0"
+#endif
 
 [[nodiscard]] int set_cpu_powerlimit(POWER_STATE power_state,
 				     LEGIOND_CONFIG *config);

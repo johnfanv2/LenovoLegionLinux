@@ -21,10 +21,17 @@ typedef struct _LEGIOND_CONFIG {
 	unsigned int powerlimit_bat_pl1;
 	unsigned int powerlimit_bat_pl2;
 	/*
+	 * Per-mode AC PL1/PL2 in watts (index POWERLIMIT_Q/B/P/E), used as a
+	 * fallback when the firmware does not publish WMI capability data
+	 * (cpu_*_powerlimit_defaults absent). 0 = unset.
+	 */
+	unsigned int powerlimit_ac_pl[4][2];
+	/*
 	 * Combined-load ("double") limits for cpu_powerlimit_sync, per AC
-	 * mode (index POWERLIMIT_Q/B/P/E): used while both double_sensors
-	 * (thermal zone types) are at or above the mode's temperatures, as
-	 * the firmware's DPTF *_Double targets do on Windows. 0 = unset.
+	 * mode (index POWERLIMIT_Q/B/P/E): used while all configured
+	 * double_sensors (one or two thermal zone types) are at or above the
+	 * mode's temperatures, as the firmware's DPTF *_Double targets do on
+	 * Windows. 0 = unset.
 	 */
 	char powerlimit_double_sensor[2][32];
 	unsigned int powerlimit_double_hysteresis; /* degrees C */

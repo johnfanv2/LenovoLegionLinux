@@ -5,38 +5,133 @@
 
 #define MATCH(s, n) (strcmp(section, s) == 0 && strcmp(name, n) == 0)
 
-/* double_ac_{q,b,p,e}_{pl,temp} = two comma-separated numbers */
+static int mode_index(char mode)
+{
+	static const char modes[] = { 'q', 'b', 'p', 'e' };
+
+	for (size_t i = 0; i < sizeof(modes); i++) {
+		if (modes[i] == mode)
+			return (int)i;
+	}
+	return -1;
+}
+
+/* ac_{q,b,p,e}_pl = two comma-separated numbers (PL1,PL2 in watts) */
+static bool parse_ac_pl_key(LEGIOND_CONFIG *pconfig, const char *name,
+			    const char *value)
+{
+	char extra;
+	unsigned int a, b;
+
+	if (strlen(name) != 7 || strncmp(name, "ac_", 3) != 0 ||
+	    strcmp(name + 4, "_pl") != 0)
+		return false;
+	int idx = mode_index(name[3]);
+
+	if (idx < 0)
+		return false;
+	if (sscanf(value, " %u , %u %c", &a, &b, &extra) != 2 || a == 0 ||
+	    b == 0) {
+		fprintf(stderr,
+			"[cpu_powerlimit] %s needs two positive numbers\n",
+			name);
+		return true;
+	}
+	pconfig->powerlimit_ac_pl[idx][0] = a;
+	pconfig->powerlimit_ac_pl[idx][1] = b;
+	return true;
+}
+
+/*
+ * double_ac_{q,b,p,e}_pl   = two comma-separated numbers (PL1,PL2)
+ * double_ac_{q,b,p,e}_temp = one or two comma-separated numbers (deg C)
+ */
 static bool parse_double_key(LEGIOND_CONFIG *pconfig, const char *name,
 			     const char *value)
 {
-	static const char modes[] = { 'q', 'b', 'p', 'e' };
-	char mode, kind[8];
+	char extra;
 	unsigned int a, b;
 
-	if (sscanf(name, "double_ac_%c_%7s", &mode, kind) != 2)
+	if (strncmp(name, "double_ac_", 10) != 0 || name[10] == '\0' ||
+	    name[11] != '_')
 		return false;
-	for (size_t i = 0; i < sizeof(modes); i++) {
-		if (modes[i] != mode)
-			continue;
-		unsigned int *dst = NULL;
+	int idx = mode_index(name[10]);
+	const char *kind = name + 12;
 
-		if (strcmp(kind, "pl") == 0)
-			dst = pconfig->powerlimit_double_pl[i];
-		else if (strcmp(kind, "temp") == 0)
-			dst = pconfig->powerlimit_double_temp[i];
-		if (dst == NULL)
-			return false;
-		if (sscanf(value, "%u,%u", &a, &b) != 2) {
+	if (idx < 0)
+		return false;
+	if (strcmp(kind, "pl") == 0) {
+		if (sscanf(value, " %u , %u %c", &a, &b, &extra) != 2 ||
+		    a == 0 || b == 0) {
 			fprintf(stderr,
-				"[cpu_powerlimit] %s needs two numbers\n",
+				"[cpu_powerlimit] %s needs two positive numbers\n",
 				name);
 			return true;
 		}
-		dst[0] = a;
-		dst[1] = b;
+		pconfig->powerlimit_double_pl[idx][0] = a;
+		pconfig->powerlimit_double_pl[idx][1] = b;
+		return true;
+	}
+	if (strcmp(kind, "temp") == 0) {
+		if (strchr(value, ',') != NULL) {
+			if (sscanf(value, " %u , %u %c", &a, &b, &extra) != 2 ||
+			    a == 0 || b == 0) {
+				fprintf(stderr,
+					"[cpu_powerlimit] %s needs one or two "
+					"positive numbers\n",
+					name);
+				return true;
+			}
+			pconfig->powerlimit_double_temp[idx][0] = a;
+			pconfig->powerlimit_double_temp[idx][1] = b;
+		} else {
+			if (sscanf(value, " %u %c", &a, &extra) != 1 ||
+			    a == 0) {
+				fprintf(stderr,
+					"[cpu_powerlimit] %s needs one or two "
+					"positive numbers\n",
+					name);
+				return true;
+			}
+			pconfig->powerlimit_double_temp[idx][0] = a;
+			pconfig->powerlimit_double_temp[idx][1] = 0;
+		}
 		return true;
 	}
 	return false;
+}
+
+static void parse_double_sensors(LEGIOND_CONFIG *pconfig, const char *value)
+{
+	char s0[32] = "", s1[32] = "", extra;
+
+	pconfig->powerlimit_double_sensor[0][0] = '\0';
+	pconfig->powerlimit_double_sensor[1][0] = '\0';
+	if (strchr(value, ',') != NULL) {
+		if (sscanf(value, " %31[^, \t] , %31[^, \t] %c", s0, s1,
+			   &extra) != 2) {
+			fprintf(stderr,
+				"[cpu_powerlimit] double_sensors needs one or "
+				"two thermal zone types, e.g. SEN3 or SEN3,SEN4\n");
+			return;
+		}
+		snprintf(pconfig->powerlimit_double_sensor[0],
+			 sizeof(pconfig->powerlimit_double_sensor[0]), "%s",
+			 s0);
+		snprintf(pconfig->powerlimit_double_sensor[1],
+			 sizeof(pconfig->powerlimit_double_sensor[1]), "%s",
+			 s1);
+	} else {
+		if (sscanf(value, " %31[^, \t] %c", s0, &extra) != 1) {
+			fprintf(stderr,
+				"[cpu_powerlimit] double_sensors needs one or "
+				"two thermal zone types, e.g. SEN3 or SEN3,SEN4\n");
+			return;
+		}
+		snprintf(pconfig->powerlimit_double_sensor[0],
+			 sizeof(pconfig->powerlimit_double_sensor[0]), "%s",
+			 s0);
+	}
 }
 
 static int handler(void *user, const char *section, const char *name,
@@ -64,21 +159,15 @@ static int handler(void *user, const char *section, const char *name,
 		if (sscanf(value, "%u", &pconfig->powerlimit_bat_pl2) != 1)
 			pconfig->powerlimit_bat_pl2 = 0;
 	} else if (MATCH("cpu_powerlimit", "double_sensors")) {
-		if (sscanf(value, "%31[^,],%31s",
-			   pconfig->powerlimit_double_sensor[0],
-			   pconfig->powerlimit_double_sensor[1]) != 2) {
-			fprintf(stderr,
-				"[cpu_powerlimit] double_sensors needs two "
-				"thermal zone types, e.g. SEN3,SEN4\n");
-			pconfig->powerlimit_double_sensor[0][0] = '\0';
-		}
+		parse_double_sensors(pconfig, value);
 	} else if (MATCH("cpu_powerlimit", "double_hysteresis")) {
 		if (sscanf(value, "%u",
 			   &pconfig->powerlimit_double_hysteresis) != 1)
 			pconfig->powerlimit_double_hysteresis = 3;
 	} else if (strcmp(section, "cpu_powerlimit") == 0 &&
-		   parse_double_key(pconfig, name, value)) {
-		/* double_ac_{q,b,p,e}_{pl,temp} */
+		   (parse_ac_pl_key(pconfig, name, value) ||
+		    parse_double_key(pconfig, name, value))) {
+		/* ac_{q,b,p,e}_pl and double_ac_{q,b,p,e}_{pl,temp} */
 	} else if (MATCH("gpu_control", "tdp_ac_q")) {
 		ptr_cmd = &pconfig->gpu_tdp_ac_q;
 	} else if (MATCH("gpu_control", "tdp_bat_q")) {
@@ -124,14 +213,16 @@ static int handler(void *user, const char *section, const char *name,
 		 * Returning 0 aborts the whole parse, so a single typo
 		 * would silently drop every later key.  Warn and continue.
 		 */
-		fprintf(stderr, "unknown config key [%s] %s, ignoring\n", section, name);
+		fprintf(stderr, "unknown config key [%s] %s, ignoring\n",
+			section, name);
 		return 1;
 	}
 
 	if (ptr_cmd) {
 		int written = snprintf(*ptr_cmd, sizeof(*ptr_cmd), "%s", value);
 		if (written < 0 || (size_t)written >= sizeof(*ptr_cmd)) {
-			fprintf(stderr, "config value for [%s] %s too long, ignoring\n",
+			fprintf(stderr,
+				"config value for [%s] %s too long, ignoring\n",
 				section, name);
 			(*ptr_cmd)[0] = '\0';
 		}
@@ -147,10 +238,10 @@ int parseconf(LEGIOND_CONFIG *config)
 	parsed.powerlimit_double_hysteresis = 3;
 
 	/* default GPU tool paths, overridable via config */
-	snprintf(parsed.nvidia_smi_path, sizeof(parsed.nvidia_smi_path),
-		 "%s", "/opt/bin/nvidia-smi");
-	snprintf(parsed.rocm_smi_path, sizeof(parsed.rocm_smi_path),
-		 "%s", "/opt/bin/rocm-smi");
+	snprintf(parsed.nvidia_smi_path, sizeof(parsed.nvidia_smi_path), "%s",
+		 "/opt/bin/nvidia-smi");
+	snprintf(parsed.rocm_smi_path, sizeof(parsed.rocm_smi_path), "%s",
+		 "/opt/bin/rocm-smi");
 
 	/*
 	 * Parse into a scratch copy and publish it only on success.

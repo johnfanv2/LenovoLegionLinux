@@ -35,30 +35,43 @@ firmware's own per-mode defaults, which ~legion-laptop~ exports in
 example ~performance:145~ / ~performance:190~), to
 ~/sys/class/powercap/intel-rapl-mmio:0~ (constraints ~long_term~ and
 ~short_term~, both checked before writing) on every power-profile change,
-on resume and with the ~legiond-cpuset.timer~ refresh. Custom mode is left to
-the firmware, which applies the user's custom values itself, on AC. On
-battery the limits are only written when ~bat_pl1~ / ~bat_pl2~ (section
-~cpu_powerlimit~, watts) are set, and then in every power mode, custom
-included: the configured battery limits take precedence there, as the
-firmware has no battery defaults to fall back to. Leave them unset to keep
-custom mode's own values on battery. The option is off by default.
+on resume and with the ~legiond-cpuset.timer~ refresh. On firmware that does
+not publish WMI capability data (so ~cpu_*_powerlimit_defaults~ are absent,
+for example the Legion 5 Pro 16IAH7H / J2CN), per-mode AC fallback limits can
+be set in the ~cpu_powerlimit~ section (~ac_q_pl~, ~ac_b_pl~, ~ac_p_pl~,
+~ac_e_pl~ as ~PL1,PL2~ in watts). When ~/sys/class/powercap/intel-rapl:0~
+(MSR RAPL) is unlocked and lower than the requested target (e.g. J2CN's 75 W
+boot MSR PL1), legiond also raises it to the target so it does not cap the
+MMIO limit; MSR is never lowered, so firmware-managed custom mode is
+unaffected. Custom mode is left to the firmware, which applies the user's
+custom values itself, on AC. On battery the limits are only written when
+~bat_pl1~ / ~bat_pl2~ (section ~cpu_powerlimit~, watts) are set, and then in
+every power mode, custom included: the configured battery limits take
+precedence there, as the firmware has no battery defaults to fall back to.
+Leave them unset to keep custom mode's own values on battery. The option is
+off by default.
 
 Under sustained CPU+GPU load the firmware's policy on Windows switches to
-lower "double" CPU limits once two chassis sensors pass per-mode thresholds,
-leaving power and cooling for the GPU (16IAX10H performance: PL1 145 W → 75 W
-once ~SEN3~ / ~SEN4~ reach 54 / 74 °C). The same can be enabled with the
+lower "double" CPU limits once one or two chassis sensors pass per-mode
+thresholds, leaving power and cooling for the GPU (16IAX10H performance: PL1
+145 W → 75 W once ~SEN3~ / ~SEN4~ reach 54 / 74 °C; 16IAH7H J2CN performance:
+PL1 115 W → 60 W once ~SEN3~ reaches 65 °C). The same can be enabled with the
 ~double_*~ keys of the ~cpu_powerlimit~ section (commented example values for
-the 16IAX10H in ~legiond.ini~): legiond uses the double limits while both
-~double_sensors~ (thermal zone types) are at or above the mode's
-~double_ac_<mode>_temp~ and returns to the single-load defaults once either is
-~double_hysteresis~ degrees below; the check runs on every profile change and
-with each ~legiond-cpuset.timer~ refresh (30 s). On the 16IAX10H the sensors
-stay near 43 °C at idle and pass the performance thresholds after about 40 s
-of combined load, while the CPU sits at its 100–103 °C limit with the GPU at
-150 W.
+both Q7CN and J2CN in ~legiond.ini~): ~double_sensors~ accepts one or two
+thermal zone types, and legiond uses the double limits while all configured
+sensors are at or above the mode's ~double_ac_<mode>_temp~ and returns to the
+single-load limits once any sensor is ~double_hysteresis~ degrees below; the
+check runs on every profile change and with each ~legiond-cpuset.timer~
+refresh (30 s). On the 16IAX10H the sensors stay near 43 °C at idle and pass
+the performance thresholds after about 40 s of combined load, while the CPU
+sits at its 100–103 °C limit with the GPU at 150 W.
 
-Don't run thermald's power-limit control (for example ~thermald --adaptive~,
-which writes its own PL1 to the same MMIO limit) together with
+On firmware whose DPTF data vault uses only firmware ODVP variables and
+temperatures (no Software-OEM conditions, e.g. J2CN), ~thermald --adaptive~
+from a release after 2.5.13 selects the firmware targets natively (including
+raising MSR PL1 and passive thermal trips) and is preferred over
+~cpu_powerlimit_sync~. Don't run thermald's power-limit control (for example
+~thermald --adaptive~, which writes its own limits to RAPL) together with
 ~cpu_powerlimit_sync~: the two would keep overriding each other, at the latest
 on every ~legiond-cpuset.timer~ refresh.
 

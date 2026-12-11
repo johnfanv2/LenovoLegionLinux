@@ -7,14 +7,13 @@
 #include <string.h>
 
 /*
- * Some firmware (Legion Pro 7 16IAX10H, Q7CN) applies the CPU power limits
- * itself only in custom mode and leaves the other modes to OEM software on
- * Windows (the DPTF adaptive policy selects per-mode targets through
- * software-set conditions). On Linux the package limit then stays at the
- * BIOS boot value (30 W on Q7CN) in every other mode. When
- * cpu_powerlimit_sync is enabled, write the firmware's own per-mode
- * defaults, exported by legion-laptop, into the MMIO RAPL limit that the
- * CPU enforces.
+ * Some firmware (e.g. Legion Pro 7 16IAX10H Q7CN, Legion 5 Pro 16IAH7H J2CN)
+ * leaves non-custom CPU power limits to OEM software / Intel DTT on Windows,
+ * so on Linux the package limit stays at its BIOS boot value (30 W MMIO on
+ * Q7CN, 75 W MSR on J2CN). When cpu_powerlimit_sync is enabled, write the
+ * firmware's per-mode defaults exported by legion-laptop (or the configured
+ * [cpu_powerlimit] ac_*_pl fallback on firmware without WMI capability data)
+ * to MMIO RAPL, and raise MSR RAPL if it sits below the requested target.
  */
 
 /*
@@ -108,11 +107,11 @@ static int zone_temp(const char *type)
 }
 
 /*
- * Firmware DPTF "double" targets: while both sensors are at or above the
- * mode's temperatures, a lower CPU limit leaves power and thermal headroom
- * for the GPU under combined load. Enter when both reach their thresholds
- * (the firmware's AND), leave once either is double_hysteresis below it.
- * The state resets on every power state change.
+ * Firmware DPTF "double" targets: while all configured sensors (one or two)
+ * are at or above the mode's temperatures, a lower CPU limit leaves power and
+ * thermal headroom for the GPU under combined load. Enter when all configured
+ * sensors reach their thresholds (the firmware's AND), leave once any is
+ * double_hysteresis below it. The state resets on every power state change.
  */
 static bool use_double(POWER_STATE power_state, const LEGIOND_CONFIG *config)
 {
@@ -124,15 +123,18 @@ static bool use_double(POWER_STATE power_state, const LEGIOND_CONFIG *config)
 		active = false;
 		last_state = power_state;
 	}
+	bool has_second = config->powerlimit_double_sensor[1][0] != '\0';
+
 	if (idx < 0 || config->powerlimit_double_sensor[0][0] == '\0' ||
 	    config->powerlimit_double_pl[idx][0] == 0 ||
 	    config->powerlimit_double_pl[idx][1] == 0 ||
 	    config->powerlimit_double_temp[idx][0] == 0 ||
-	    config->powerlimit_double_temp[idx][1] == 0)
+	    (has_second && config->powerlimit_double_temp[idx][1] == 0))
 		return active = false;
 
 	int t0 = zone_temp(config->powerlimit_double_sensor[0]);
-	int t1 = zone_temp(config->powerlimit_double_sensor[1]);
+	int t1 = has_second ? zone_temp(config->powerlimit_double_sensor[1]) :
+			      0;
 	int lim0 = config->powerlimit_double_temp[idx][0];
 	int lim1 = config->powerlimit_double_temp[idx][1];
 	int hyst = config->powerlimit_double_hysteresis;
@@ -140,11 +142,16 @@ static bool use_double(POWER_STATE power_state, const LEGIOND_CONFIG *config)
 	/* runs on every legiond-cpuset.timer tick: log transitions only */
 	static bool sensors_missing;
 
-	if (t0 == -1000 || t1 == -1000) {
-		if (!sensors_missing)
-			printf("cpu_powerlimit: double sensors %s/%s not found\n",
-			       config->powerlimit_double_sensor[0],
-			       config->powerlimit_double_sensor[1]);
+	if (t0 == -1000 || (has_second && t1 == -1000)) {
+		if (!sensors_missing) {
+			if (has_second)
+				printf("cpu_powerlimit: double sensors %s/%s not found\n",
+				       config->powerlimit_double_sensor[0],
+				       config->powerlimit_double_sensor[1]);
+			else
+				printf("cpu_powerlimit: double sensor %s not found\n",
+				       config->powerlimit_double_sensor[0]);
+		}
 		sensors_missing = true;
 		return active = false;
 	}
@@ -152,16 +159,24 @@ static bool use_double(POWER_STATE power_state, const LEGIOND_CONFIG *config)
 
 	bool was_active = active;
 
-	if (!active && t0 >= lim0 && t1 >= lim1)
+	if (!active && t0 >= lim0 && (!has_second || t1 >= lim1))
 		active = true;
-	else if (active && (t0 < lim0 - hyst || t1 < lim1 - hyst))
+	else if (active &&
+		 (t0 < lim0 - hyst || (has_second && t1 < lim1 - hyst)))
 		active = false;
-	if (active != was_active)
-		printf("cpu_powerlimit: %s %d C (>= %d), %s %d C (>= %d): "
-		       "%s the double target\n",
-		       config->powerlimit_double_sensor[0], t0, lim0,
-		       config->powerlimit_double_sensor[1], t1, lim1,
-		       active ? "entering" : "leaving");
+	if (active != was_active) {
+		if (has_second)
+			printf("cpu_powerlimit: %s %d C (>= %d), %s %d C (>= %d): "
+			       "%s the double target\n",
+			       config->powerlimit_double_sensor[0], t0, lim0,
+			       config->powerlimit_double_sensor[1], t1, lim1,
+			       active ? "entering" : "leaving");
+		else
+			printf("cpu_powerlimit: %s %d C (>= %d): "
+			       "%s the double target\n",
+			       config->powerlimit_double_sensor[0], t0, lim0,
+			       active ? "entering" : "leaving");
+	}
 	return active;
 }
 
@@ -247,43 +262,120 @@ static unsigned int read_default_watts(const char *path, const char *profile,
 	return 0;
 }
 
-/* check that an MMIO RAPL constraint is the one we expect it to be */
-static bool constraint_is(int index, const char *expected_name)
+/* check that a RAPL constraint in zone_path is the one we expect it to be */
+static bool constraint_is_in(const char *zone_path, int index,
+			     const char *expected_name, bool quiet)
 {
 	char path[PATH_MAX];
 	char name[32] = "";
 
-	snprintf(path, sizeof(path), "%s/constraint_%d_name", rapl_mmio_path,
-		 index);
+	snprintf(path, sizeof(path), "%s/constraint_%d_name", zone_path, index);
 	auto_stream fp = fopen(path, "r");
 	if (fp == NULL || fscanf(fp, "%31s", name) != 1) {
-		report("cpu_powerlimit: %s not readable, skip", path);
+		if (!quiet)
+			report("cpu_powerlimit: %s not readable, skip", path);
 		return false;
 	}
 	if (strcmp(name, expected_name) != 0) {
-		report("cpu_powerlimit: constraint %d is %s, expected %s, skip",
-		       index, name, expected_name);
+		if (!quiet)
+			report("cpu_powerlimit: constraint %d is %s, expected %s, skip",
+			       index, name, expected_name);
 		return false;
 	}
 	return true;
 }
 
-static int write_constraint(int index, unsigned int watts)
+/* read a RAPL constraint's current limit in microwatts, or 0 if unavailable */
+static unsigned long long read_constraint_uw(const char *zone_path, int index)
+{
+	char path[PATH_MAX];
+	unsigned long long uw = 0;
+
+	snprintf(path, sizeof(path), "%s/constraint_%d_power_limit_uw",
+		 zone_path, index);
+	auto_stream fp = fopen(path, "r");
+	if (fp == NULL || fscanf(fp, "%llu", &uw) != 1)
+		return 0;
+	return uw;
+}
+
+static int write_constraint_in(const char *zone_path, int index,
+			       unsigned int watts, bool quiet)
 {
 	char path[PATH_MAX];
 	char value[32];
 
 	snprintf(path, sizeof(path), "%s/constraint_%d_power_limit_uw",
-		 rapl_mmio_path, index);
+		 zone_path, index);
 	/* unbuffered, so a rejected value is reported here, not lost in fclose */
 	int len = snprintf(value, sizeof(value), "%u000000\n", watts);
 	auto_fd fd = open(path, O_WRONLY);
 	if (fd < 0 || write(fd, value, len) != len) {
-		report("cpu_powerlimit: failed to write %u W to %s", watts,
-		       path);
+		if (!quiet)
+			report("cpu_powerlimit: failed to write %u W to %s",
+			       watts, path);
 		return 1;
 	}
 	return 0;
+}
+
+/*
+ * The CPU enforces min(MSR, MMIO) for both PL1 and PL2. On firmware such as
+ * J2CN the BIOS sets MSR PL1 lower than the performance target (e.g. 75 W vs
+ * 115 W), so raising MMIO alone cannot take effect. Raise any active
+ * (non-zero) MSR constraint that sits below the requested target, never
+ * lowering MSR (so firmware-managed custom mode is never trapped below its
+ * own MMIO limit). Raise PL2 before PL1 when both need raising.
+ */
+static void raise_msr_limits(unsigned int pl1, unsigned int pl2)
+{
+	static bool msr_warned;
+
+	if (access(rapl_msr_path, F_OK) != 0)
+		return;
+	if (!constraint_is_in(rapl_msr_path, 0, "long_term", true) ||
+	    !constraint_is_in(rapl_msr_path, 1, "short_term", true))
+		return;
+
+	unsigned long long cur_pl1 = read_constraint_uw(rapl_msr_path, 0);
+	unsigned long long cur_pl2 = read_constraint_uw(rapl_msr_path, 1);
+	unsigned long long target_pl1 = (unsigned long long)pl1 * 1000000ULL;
+	unsigned long long target_pl2 = (unsigned long long)pl2 * 1000000ULL;
+
+	bool raise_pl1 = cur_pl1 > 0 && cur_pl1 < target_pl1;
+	bool raise_pl2 = cur_pl2 > 0 && cur_pl2 < target_pl2;
+
+	if (!raise_pl1 && !raise_pl2)
+		return;
+
+	bool failed = false;
+
+	if (raise_pl2) {
+		if (write_constraint_in(rapl_msr_path, 1, pl2, true) == 0)
+			printf("cpu_powerlimit: raised MSR RAPL short_term to %u W\n",
+			       pl2);
+		else
+			failed = true;
+	}
+	if (raise_pl1) {
+		if (write_constraint_in(rapl_msr_path, 0, pl1, true) == 0)
+			printf("cpu_powerlimit: raised MSR RAPL long_term to %u W\n",
+			       pl1);
+		else
+			failed = true;
+	}
+
+	if (failed) {
+		if (!msr_warned) {
+			printf("cpu_powerlimit: failed to raise MSR RAPL (%s) "
+			       "to PL1 %u W / PL2 %u W (locked?), effective "
+			       "limit may stay lower\n",
+			       rapl_msr_path, pl1, pl2);
+			msr_warned = true;
+		}
+	} else {
+		msr_warned = false;
+	}
 }
 
 int set_cpu_powerlimit(POWER_STATE power_state, LEGIOND_CONFIG *config)
@@ -307,14 +399,14 @@ int set_cpu_powerlimit(POWER_STATE power_state, LEGIOND_CONFIG *config)
 		pl2 = config->powerlimit_bat_pl2;
 	} else {
 		const char *profile = ac_profile(power_state);
+		int idx = double_index(power_state);
 
-		if (profile == NULL) {
+		if (profile == NULL || idx < 0) {
 			/* the firmware sets the limit in custom mode */
 			report("skip cpu_powerlimit (custom mode or unknown state)");
 			return 0;
 		}
 		char pl1_path[PATH_MAX], pl2_path[PATH_MAX];
-
 		const char *missing = NULL;
 
 		if (!find_legion_attr(pl1_defaults_name, pl1_path,
@@ -323,27 +415,36 @@ int set_cpu_powerlimit(POWER_STATE power_state, LEGIOND_CONFIG *config)
 		else if (!find_legion_attr(pl2_defaults_name, pl2_path,
 					   sizeof(pl2_path)))
 			missing = pl2_defaults_name;
+
 		if (missing) {
-			report("cpu_powerlimit: no %s/*/%s, "
-			       "power limit defaults unavailable",
-			       legion_driver_path, missing);
-			return 0;
-		}
-		pl1 = read_default_watts(pl1_path, profile, bad, sizeof(bad));
-		if (pl1)
-			pl2 = read_default_watts(pl2_path, profile, bad,
+			pl1 = config->powerlimit_ac_pl[idx][0];
+			pl2 = config->powerlimit_ac_pl[idx][1];
+			if (pl1 == 0 || pl2 == 0) {
+				report("cpu_powerlimit: no %s/*/%s, "
+				       "power limit defaults unavailable",
+				       legion_driver_path, missing);
+				return 0;
+			}
+		} else {
+			pl1 = read_default_watts(pl1_path, profile, bad,
 						 sizeof(bad));
-		else
-			pl2 = 0;
-		if (bad[0] != '\0') {
-			report("cpu_powerlimit: ignoring implausible %s in the "
-			       "defaults, skip cpu_powerlimit",
-			       bad);
-			return 0;
+			if (pl1)
+				pl2 = read_default_watts(pl2_path, profile, bad,
+							 sizeof(bad));
+			else
+				pl2 = 0;
+			if (bad[0] != '\0') {
+				report("cpu_powerlimit: ignoring implausible %s in the "
+				       "defaults, skip cpu_powerlimit",
+				       bad);
+				return 0;
+			}
+			if (pl1 == 0 || pl2 == 0) {
+				pl1 = config->powerlimit_ac_pl[idx][0];
+				pl2 = config->powerlimit_ac_pl[idx][1];
+			}
 		}
 		if (pl1 && pl2 && use_double(power_state, config)) {
-			int idx = double_index(power_state);
-
 			pl1 = config->powerlimit_double_pl[idx][0];
 			pl2 = config->powerlimit_double_pl[idx][1];
 		}
@@ -354,6 +455,13 @@ int set_cpu_powerlimit(POWER_STATE power_state, LEGIOND_CONFIG *config)
 		return 0;
 	}
 
+	if (pl1 > POWERLIMIT_MAX_WATTS || pl2 > POWERLIMIT_MAX_WATTS) {
+		report("cpu_powerlimit: ignoring implausible limits "
+		       "PL1 %u W, PL2 %u W, skip cpu_powerlimit",
+		       pl1, pl2);
+		return 0;
+	}
+
 	if (access(rapl_mmio_path, F_OK) != 0) {
 		report("no MMIO RAPL zone (%s), skip cpu_powerlimit",
 		       rapl_mmio_path);
@@ -361,15 +469,36 @@ int set_cpu_powerlimit(POWER_STATE power_state, LEGIOND_CONFIG *config)
 	}
 
 	/* validate both before writing either, so a surprise never half-applies */
-	if (!constraint_is(0, "long_term") || !constraint_is(1, "short_term"))
+	if (!constraint_is_in(rapl_mmio_path, 0, "long_term", false) ||
+	    !constraint_is_in(rapl_mmio_path, 1, "short_term", false))
 		return 1;
 
-	/* stop at the first failure: one log line, and no PL2 without PL1 */
-	int result = write_constraint(0, pl1);
-	if (result == 0)
-		result = write_constraint(1, pl2);
-	if (result == 0)
+	/*
+	 * When the new PL1 exceeds the current PL2 (e.g. quiet 25/45 W ->
+	 * performance 115/135 W), raise PL2 first so PL1 never transiently
+	 * exceeds PL2. Stop at the first failure: one log line, no half-apply.
+	 */
+	unsigned long long cur_mmio_pl2 = read_constraint_uw(rapl_mmio_path, 1);
+	bool pl2_first = cur_mmio_pl2 > 0 &&
+			 (unsigned long long)pl1 * 1000000ULL > cur_mmio_pl2;
+
+	int result;
+
+	if (pl2_first) {
+		result = write_constraint_in(rapl_mmio_path, 1, pl2, false);
+		if (result == 0)
+			result = write_constraint_in(rapl_mmio_path, 0, pl1,
+						     false);
+	} else {
+		result = write_constraint_in(rapl_mmio_path, 0, pl1, false);
+		if (result == 0)
+			result = write_constraint_in(rapl_mmio_path, 1, pl2,
+						     false);
+	}
+	if (result == 0) {
+		raise_msr_limits(pl1, pl2);
 		report("cpu_powerlimit set to PL1 %u W, PL2 %u W", pl1, pl2);
+	}
 
 	return result;
 }
