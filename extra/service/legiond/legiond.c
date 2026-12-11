@@ -11,9 +11,42 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/select.h>
 
 #define events_max 10
 #define BUF_LEN (events_max * (sizeof(struct inotify_event) + NAME_MAX + 1))
+
+/*
+ * Retry backoff when a watched sysfs file disappears (for example,
+ * /sys/firmware/acpi/platform_profile is removed while legion_laptop is
+ * unloaded during a DKMS update and recreated with a new inode on reload).
+ * Starts fast so a quick modprobe -r / modprobe reload recovers almost
+ * immediately, then doubles up to the cap to avoid unnecessary wakeups if
+ * the module stays unloaded.
+ */
+#ifndef WATCH_RETRY_INITIAL_MS
+#define WATCH_RETRY_INITIAL_MS 100L
+#endif
+#ifndef WATCH_RETRY_MAX_MS
+#define WATCH_RETRY_MAX_MS 5000L
+#endif
+
+struct watch_entry {
+	const char *path;
+	const char *label;
+	int wd;
+	bool retry;
+	bool optional;
+	bool was_attached;
+};
+
+struct watch_state {
+	int fd;
+	struct watch_entry entries[3];
+	size_t count;
+	long retry_delay_ms;
+	struct timespec next_retry;
+};
 
 /* type-safe maximum for the select(2) fd set */
 #define max_fd(a, b)                \
@@ -219,6 +252,263 @@ static void handle_command(const LEGIOND_REQUEST *request)
 	pthread_mutex_unlock(&state_lock);
 }
 
+static struct timespec timespec_add_ms(struct timespec ts, long ms)
+{
+	if (ms <= 0)
+		return ts;
+
+	ts.tv_sec += ms / 1000;
+	ts.tv_nsec += (ms % 1000) * 1000000L;
+	if (ts.tv_nsec >= 1000000000L) {
+		ts.tv_sec += 1;
+		ts.tv_nsec -= 1000000000L;
+	}
+	return ts;
+}
+
+/* true when a >= b */
+static bool timespec_ge(struct timespec a, struct timespec b)
+{
+	if (a.tv_sec != b.tv_sec)
+		return a.tv_sec > b.tv_sec;
+	return a.tv_nsec >= b.tv_nsec;
+}
+
+static struct timeval timespec_remaining_tv(struct timespec now,
+					    struct timespec deadline)
+{
+	if (timespec_ge(now, deadline))
+		return (struct timeval){ .tv_sec = 0, .tv_usec = 0 };
+
+	time_t sec = deadline.tv_sec - now.tv_sec;
+	long nsec = deadline.tv_nsec - now.tv_nsec;
+	if (nsec < 0) {
+		sec -= 1;
+		nsec += 1000000000L;
+	}
+	/* round up so select() does not wake up just shy of the deadline */
+	suseconds_t usec = (suseconds_t)((nsec + 999) / 1000);
+	if (usec >= 1000000) {
+		sec += 1;
+		usec -= 1000000;
+	}
+	return (struct timeval){ .tv_sec = sec, .tv_usec = usec };
+}
+
+static bool watch_has_pending_retries(const struct watch_state *ws)
+{
+	for (size_t i = 0; i < ws->count; i++) {
+		if (ws->entries[i].retry)
+			return true;
+	}
+	return false;
+}
+
+static void watch_schedule_retry(struct watch_state *ws, bool reset_backoff)
+{
+	if (reset_backoff || ws->retry_delay_ms <= 0) {
+		ws->retry_delay_ms = WATCH_RETRY_INITIAL_MS;
+	} else {
+		ws->retry_delay_ms *= 2;
+		if (ws->retry_delay_ms > WATCH_RETRY_MAX_MS)
+			ws->retry_delay_ms = WATCH_RETRY_MAX_MS;
+	}
+
+	struct timespec now = { 0 };
+	if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+		ws->next_retry = timespec_add_ms(now, ws->retry_delay_ms);
+}
+
+static void watch_init(struct watch_state *ws, int inotify_fd,
+		       const char *profile, const char *ac, const char *ac_alt)
+{
+	*ws = (struct watch_state){
+		.fd = inotify_fd,
+		.entries = {
+			{
+				.path = profile,
+				.label = "inotify_add_watch profile_path",
+				.wd = -1,
+				.retry = true,
+				.optional = false,
+				.was_attached = false,
+			},
+			{
+				.path = ac,
+				.label = "inotify_add_watch ac_path",
+				.wd = -1,
+				.retry = false,
+				.optional = false,
+				.was_attached = false,
+			},
+			/*
+			 * Not all systems expose ADP0; get_powerstate() falls
+			 * back to the ACAD path (ac_path_alt), so watch it too.
+			 * ENOENT is expected on systems where the primary path
+			 * exists.
+			 */
+			{
+				.path = ac_alt,
+				.label = "inotify_add_watch ac_path_alt",
+				.wd = -1,
+				.retry = false,
+				.optional = true,
+				.was_attached = false,
+			},
+		},
+		.count = 3,
+	};
+
+	for (size_t i = 0; i < ws->count; i++) {
+		struct watch_entry *e = &ws->entries[i];
+		if (e->path == NULL) {
+			e->retry = false;
+			continue;
+		}
+		e->wd = inotify_add_watch(ws->fd, e->path, IN_MODIFY);
+		if (e->wd >= 0) {
+			e->retry = false;
+			e->was_attached = true;
+		} else if (!e->optional || errno != ENOENT) {
+			perror(e->label);
+		}
+	}
+
+	if (watch_has_pending_retries(ws))
+		watch_schedule_retry(ws, true);
+}
+
+static bool watch_try_reattach(struct watch_state *ws, bool reset_backoff)
+{
+	bool reattached = false;
+
+	for (size_t i = 0; i < ws->count; i++) {
+		struct watch_entry *e = &ws->entries[i];
+		if (!e->retry || e->path == NULL)
+			continue;
+
+		int wd = inotify_add_watch(ws->fd, e->path, IN_MODIFY);
+		if (wd >= 0) {
+			e->wd = wd;
+			e->retry = false;
+			printf("watch %s for %s\n",
+			       e->was_attached ? "re-attached" : "attached",
+			       e->path);
+			e->was_attached = true;
+			reattached = true;
+		}
+	}
+
+	if (watch_has_pending_retries(ws))
+		watch_schedule_retry(ws, reset_backoff);
+	else
+		ws->retry_delay_ms = 0;
+
+	return reattached;
+}
+
+static struct timeval *watch_select_timeout(struct watch_state *ws,
+					    struct timeval *tv,
+					    bool *reattached)
+{
+	*reattached = false;
+	if (!watch_has_pending_retries(ws))
+		return NULL;
+
+	struct timespec now = { 0 };
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+		*tv = (struct timeval){
+			.tv_sec = WATCH_RETRY_MAX_MS / 1000,
+			.tv_usec = (WATCH_RETRY_MAX_MS % 1000) * 1000,
+		};
+		return tv;
+	}
+
+	if (timespec_ge(now, ws->next_retry)) {
+		*reattached = watch_try_reattach(ws, false);
+		if (!watch_has_pending_retries(ws))
+			return NULL;
+		if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+			now = ws->next_retry;
+	}
+
+	*tv = timespec_remaining_tv(now, ws->next_retry);
+	return tv;
+}
+
+static bool watch_process_events(struct watch_state *ws, const char *buf,
+				 ssize_t length)
+{
+	bool trigger = false;
+	bool lost_watch = false;
+
+	const char *p = buf;
+	while (buf + length - p >= (ssize_t)sizeof(struct inotify_event)) {
+		const struct inotify_event *event =
+			(const struct inotify_event *)p;
+		size_t remaining = (size_t)(buf + length - p) -
+				   sizeof(struct inotify_event);
+		if (event->len > remaining)
+			break;
+
+		if (event->mask & IN_MODIFY) {
+			pretty("power-state/power-profile change");
+			trigger = true;
+		}
+
+		if (event->mask & IN_IGNORED) {
+			for (size_t i = 0; i < ws->count; i++) {
+				struct watch_entry *e = &ws->entries[i];
+				if (e->wd >= 0 && event->wd == e->wd) {
+					e->wd = -1;
+					e->retry = true;
+					lost_watch = true;
+					printf("watch removed for %s, will re-attach\n",
+					       e->path);
+					break;
+				}
+			}
+		}
+
+		if (event->mask & IN_Q_OVERFLOW) {
+			/*
+			 * An overflow may have dropped an IN_IGNORED or
+			 * IN_MODIFY event.  Re-verify every active watch;
+			 * inotify_add_watch() returns the existing wd when
+			 * unchanged, or a new wd if the file was replaced.
+			 */
+			trigger = true;
+			for (size_t i = 0; i < ws->count; i++) {
+				struct watch_entry *e = &ws->entries[i];
+				if (e->wd < 0 || e->path == NULL)
+					continue;
+				int wd = inotify_add_watch(ws->fd, e->path,
+							   IN_MODIFY);
+				if (wd >= 0) {
+					if (wd != e->wd) {
+						e->wd = wd;
+						printf("watch re-attached for %s\n",
+						       e->path);
+					}
+				} else {
+					e->wd = -1;
+					e->retry = true;
+					lost_watch = true;
+					printf("watch removed for %s, will re-attach\n",
+					       e->path);
+				}
+			}
+		}
+
+		p += sizeof(struct inotify_event) + event->len;
+	}
+
+	if (lost_watch && watch_try_reattach(ws, true))
+		trigger = true;
+
+	return trigger;
+}
+
 int main(void)
 {
 	// refuse to run when another instance is already listening, so we
@@ -325,18 +615,8 @@ int main(void)
 		perror("inotify_init");
 		return 1;
 	}
-	if (inotify_add_watch(inotify_fd, profile_path, IN_MODIFY) == -1)
-		perror("inotify_add_watch profile_path");
-	if (inotify_add_watch(inotify_fd, ac_path, IN_MODIFY) == -1)
-		perror("inotify_add_watch ac_path");
-	/*
-	 * Not all systems expose ADP0; get_powerstate() falls back to the
-	 * ACAD path (ac_path_alt), so watch it too. ENOENT is expected on
-	 * systems where the primary path exists.
-	 */
-	if (inotify_add_watch(inotify_fd, ac_path_alt, IN_MODIFY) == -1 &&
-	    errno != ENOENT)
-		perror("inotify_add_watch ac_path_alt");
+	struct watch_state watches;
+	watch_init(&watches, inotify_fd, profile_path, ac_path, ac_path_alt);
 
 	auto_free char *buffer = malloc(BUF_LEN);
 	if (buffer == NULL) {
@@ -346,6 +626,13 @@ int main(void)
 
 	// listen
 	while (!terminate_requested) {
+		bool reattached = false;
+		struct timeval tv;
+		struct timeval *timeout =
+			watch_select_timeout(&watches, &tv, &reattached);
+		if (reattached)
+			set_timer(3, 0);
+
 		fd_set readfds;
 		FD_ZERO(&readfds);
 		FD_SET(server_fd, &readfds);
@@ -355,12 +642,15 @@ int main(void)
 		int maxfd = max_fd(server_fd, inotify_fd);
 		maxfd = max_fd(maxfd, signal_pipe[0]);
 
-		if (select(maxfd + 1, &readfds, NULL, NULL, NULL) == -1) {
+		int ready = select(maxfd + 1, &readfds, NULL, NULL, timeout);
+		if (ready == -1) {
 			if (terminate_requested || errno == EINTR)
 				continue;
 			perror("select");
 			break;
 		}
+		if (ready == 0)
+			continue;
 
 		if (FD_ISSET(signal_pipe[0], &readfds)) {
 			char discard[64];
@@ -399,16 +689,9 @@ int main(void)
 			if (length <= 0)
 				continue;
 
-			char *p = buffer;
-			while (p < buffer + length) {
-				struct inotify_event *event =
-					(struct inotify_event *)p;
-				if (event->mask & IN_MODIFY) {
-					pretty("power-state/power-profile change");
-					// as we used to use A3 in acpid cfg
-					set_timer(3, 0);
-				}
-				p += sizeof(struct inotify_event) + event->len;
+			if (watch_process_events(&watches, buffer, length)) {
+				// as we used to use A3 in acpid cfg
+				set_timer(3, 0);
 			}
 		}
 	}
