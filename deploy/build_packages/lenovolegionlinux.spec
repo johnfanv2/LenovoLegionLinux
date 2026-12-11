@@ -4,7 +4,7 @@
 
 Summary: Control Lenovo Legion laptop
 Name: python-%{srcname}
-Version: 0.1.10
+Version: 0.1.11
 Release: 0
 Source0: https://github.com/johnfanv2/LenovoLegionLinux/archive/refs/tags/v%{version}.tar.gz
 License: GPL-2.0
@@ -101,6 +101,8 @@ echo "Command: sudo cp -r /usr/share/legion_linux /etc/legion_linux"
 echo "After uninstall you can remover /etc/legion_linux to get rid of the configuration file!"
 
 %changelog
+* Fri Dec 11 2026 github-actions <actions@github.com> - 0.1.11
+- 0.1.11 release of LenovoLegionLinux.
 * Thu Dec 03 2026 github-actions <actions@github.com> - 0.1.10
 - 0.1.10 release of LenovoLegionLinux.
 * Tue Nov 24 2026 github-actions <actions@github.com> - 0.1.9
