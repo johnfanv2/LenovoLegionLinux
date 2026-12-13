@@ -4553,6 +4553,20 @@ static const struct dmi_system_id optimistic_allowlist[] = {
 		.driver_data = (void *)&model_q7cn
 	},
 	{
+		// Legion Y9000P IAX10 (83F4), BIOS Q7CN77WW; China-market sibling of
+		// the 83F5 above: same Q7CN firmware project, EC 0x5508, same ERAX/
+		// WMAA/WQA3 fan-level table (1600..5100 RPM, 10 levels) and three
+		// fans. The keyboard backlight stays with ideapad_laptop, which
+		// exposes platform::kbd_backlight on this model, so keep NO_ACCESS.
+		.ident = "Q7CN 83F4",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "83F4"),
+			DMI_MATCH(DMI_BIOS_VERSION, "Q7CN"),
+		},
+		.driver_data = (void *)&model_q7cn
+	},
+	{
 		// Legion Pro 5 16ADR10 (83LT), BIOS RLCN (issue #445); the
 		// 83LV R9000P 2025 shares the RLCN BIOS line but is a different
 		// chassis, so match the product name and add it only after its
