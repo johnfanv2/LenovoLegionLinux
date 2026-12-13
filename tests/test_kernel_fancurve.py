@@ -622,6 +622,14 @@ int main(void) {
     assert(strcmp(unit, "level\n") == 0);
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
 
+    /* Q8CN (LOQ 15IAX9E 83LK): WMAB 6 copies the bytes unchecked into
+     * F9F0..F9F9, so the speeds are levels; confirmed on Q8CN22WW. */
+    priv.conf = &model_q8cn;
+    assert(priv.conf->wmi_fancurve_speed_only);
+    fancurve_speed_unit_show(&dev, NULL, unit);
+    assert(strcmp(unit, "level\n") == 0);
+    assert(fancurve_write_allowed(priv.conf) == 0);
+
     /* QNCN (Legion 5 15IRX10 83LY, EC 0x5508, #491): the QNCN38WW DSDT has
      * the same WMAB 5/6 level table as S2CN/S9CN (F9F0..F9F9 +
      * LECR(0xD0,1,1,2), no temperature fields, no range check), so the

@@ -669,6 +669,18 @@ from the `EXT_*_BASE` block that the writer writes, not from
 Check: in custom mode write a curve, then
 `sudo cat /sys/kernel/debug/legion/fancurve` must show the same table.
 
+## LOQ 15IAX9E (83LK, Q8CN)
+
+`model_q8cn`. The Q8CN22WW DSDT `WMAB` id 6 copies ten bytes unchecked into
+EC `F9F0..F9F9` (the mode byte is ignored); `WQA3` publishes a 10-level ladder
+(2000..5000 RPM). The speeds are therefore levels 1..10, not percentages.
+Older module versions wrote percentages (e.g. 70) into these bytes; such
+values survived a reboot and were cleared by a shutdown with AC unplugged and
+the power button held for 30 s.
+
+Verified on Q8CN22WW: in custom mode, level 7 written to points 1-7 read back
+and fan 1 ran at 3800 RPM (ladder step 7). Fan 2 RPM reads 0.
+
 ## Legion Y7000 2021 (82JK, H1CN)
 
 BIOS H1CN49WW, EC 0x8227 (fw 2a4), Intel Tiger Lake-H. The DMI entry

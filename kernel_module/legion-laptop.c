@@ -3103,7 +3103,8 @@ static const struct model_config model_lycn_82xt = {
 	.wmi_fancurve_speed_only = true,
 	.skip_lockfancontroller = true,
 };
-// LOQ 15IAX9E
+// LOQ 15IAX9E (83LK): WMI3 level table (F9F0..F9F9), levels 1..10. Level
+// writes confirmed on Q8CN22WW.
 static const struct model_config model_q8cn = {
 	.registers = &ec_register_offsets_loq_v0,
 	.check_embedded_controller_id = true,
@@ -3125,7 +3126,8 @@ static const struct model_config model_q8cn = {
 	.ramio_size = 0x600,
 	.acpi_paths = { [ACPI_PATH_STA] = "\\_SB.PC00.LPCB.EC0.VPC0._STA",
 			[ACPI_PATH_CFG] = "\\_SB.PC00.LPCB.EC0.VPC0._CFG" },
-	.has_fancurve_defaults = false
+	.has_fancurve_defaults = false,
+	.wmi_fancurve_speed_only = true
 };
 
 static const struct model_config model_secn = {
@@ -6662,6 +6664,7 @@ wmi_fancurve_speed_unit(const struct model_config *model)
 	       model == &model_m1cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_nrcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_nmcn	 ? FAN_SPEED_UNIT_LEVEL :
+	       model == &model_q8cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_jycn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_n0cn	 ? FAN_SPEED_UNIT_LEVEL :
 					   FAN_SPEED_UNIT_PERCENT;
