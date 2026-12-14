@@ -134,15 +134,17 @@ powerprofilesctl set performance
 # 查看当前配置
 cat /sys/firmware/acpi/platform_profile
 
-# 更改当前配置（需要ROOT权限）：可用模式有 quiet、balanced、performance、balanced-performance
-# quiet = 节能
-echo quiet > /sys/firmware/acpi/platform_profile
+# 列出本机可用的配置
+cat /sys/firmware/acpi/platform_profile_choices
+
+# 更改当前配置（需要ROOT权限），例如 low-power、balanced 或 performance
+# low-power = 节能
+echo low-power > /sys/firmware/acpi/platform_profile
 # 或平衡
 echo balanced > /sys/firmware/acpi/platform_profile
 # 或高性能
 echo performance > /sys/firmware/acpi/platform_profile
-# 或自定义模式 = balanced-performance（并非所有型号都支持）；LED 会变为粉色/紫色
-echo balanced-performance > /sys/firmware/acpi/platform_profile
+# 自定义模式：该文件拒绝 custom，见下文“自定义电源模式”
 ```
 
 ### 自定义电源模式
@@ -153,11 +155,16 @@ echo balanced-performance > /sys/firmware/acpi/platform_profile
 - LED 会变为粉色/紫色
 - 可自定义 CPU/GPU 的加速和 TGP 设置
 
-你可以在 GUI 中选择 "Custom Mode" 进入自定义模式。或者，也可以用命令行切换：
+你可以在 GUI 中选择 "Custom Mode" 进入自定义模式。或者，在内核 6.14 或更高版本上，也可以用命令行切换。旧的 `/sys/firmware/acpi/platform_profile` 文件拒绝 `custom`，因此请将 `custom` 写入 `choices` 中包含 `custom` 的 platform-profile 设备的 `profile` 文件：
 
 ```bash
-echo balanced-performance > /sys/firmware/acpi/platform_profile
+# 显示每个 platform-profile 设备的名称和可选模式
+grep . /sys/class/platform-profile/platform-profile-*/name /sys/class/platform-profile/platform-profile-*/choices
+# 将 custom 写入该设备（需要ROOT权限）；请把 platform-profile-0 换成上面找到的设备
+echo custom > /sys/class/platform-profile/platform-profile-0/profile
 ```
+
+列出 `custom` 的设备通常名为 `lenovo-legion`。如果以 `enable_platformprofile=0` 加载 `legion_laptop`，它不会注册 platform-profile 设备；此时如果出现 `lenovo-wmi-gamezone` 设备且其 `choices` 包含 `custom`，请使用该设备（见[常见问题](faq.md#我不用-gnome如何获得切换电源模式的漂亮小部件)）。
 
 遗憾的是，目前 `power-profile-deamon` 或 `powerprofilesctl` 还不支持该模式。
 

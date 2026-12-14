@@ -128,9 +128,9 @@ GNOME 的图形小程序会用 `power-profiles-daemon` 以软件方式切换电�
 
 对于 KDE，有图形工具 `powerdevil`，其内部同样利用 `power-profiles-daemon`。
 
-如果 KDE 在 `/sys/firmware/acpi/platform_profile_choices` 中只显示 `balanced` 和 `performance`，但 Legion 设备（例如 `/sys/devices/pci0000:00/0000:00:1f.0/PNP0C09:00/platform-profile/platform-profile-1/choices`）包含 `quiet`，请检查是否同时加载了 `lenovo_wmi_gamezone`。如果两个驱动同时处于活动状态，全局可选模式会取两者的交集，quiet 模式可能会消失。此时可卸载或拉黑（blacklist）`lenovo_wmi_gamezone`，让 `legion_laptop` 成为唯一的电源模式提供者。
+如果 KDE 在 `/sys/firmware/acpi/platform_profile_choices` 中只显示 `balanced` 和 `performance`，但 Legion 设备（例如 `/sys/devices/pci0000:00/0000:00:1f.0/PNP0C09:00/platform-profile/platform-profile-1/choices`）包含 `low-power`，请对照 `/sys/class/platform-profile/` 下每个设备的 `choices` 文件。如果有多个提供者同时处于活动状态（例如 `legion_laptop` 之外还有 `lenovo_wmi_gamezone`），全局可选模式会取所有提供者的交集，任一提供者不支持的模式都会消失。
 
-另一种做法是同时保留两个驱动、各司其职：以 `enable_platformprofile=0` 加载 `legion_laptop`，它便不再注册电源模式提供者，把电源模式（`platform_profile`）和功耗限制（`/sys/class/firmware-attributes/lenovo-wmi-other-*`）交给主线驱动。它自身的 `powermode` 与功耗限制属性仍在平台设备下可用；主线驱动完全不提供、也正是保留 `legion_laptop` 的原因，是风扇曲线、风扇转速和风扇全速。将
+可以同时保留两个驱动、各司其职：以 `enable_platformprofile=0` 加载 `legion_laptop`，它便不再注册电源模式提供者，把电源模式（`platform_profile`）和功耗限制（`/sys/class/firmware-attributes/lenovo-wmi-other-*`）交给主线驱动。它自身的 `powermode` 与功耗限制属性仍在平台设备下可用；主线驱动完全不提供、也正是保留 `legion_laptop` 的原因，是风扇曲线、风扇转速和风扇全速。将
 
 ```text
 options legion_laptop enable_platformprofile=0

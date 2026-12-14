@@ -132,15 +132,17 @@ Alternatively, you can also directly access it on a lower level:
 # Access current profile
 cat /sys/firmware/acpi/platform_profile
 
-# Change current profile (AS ROOT): available modes quiet, balanced, performance, balanced-performance
-# quiet = power-saver
-echo quiet > /sys/firmware/acpi/platform_profile
+# List the profiles of your laptop
+cat /sys/firmware/acpi/platform_profile_choices
+
+# Change current profile (AS ROOT), for example low-power, balanced or performance
+# low-power = power-saver
+echo low-power > /sys/firmware/acpi/platform_profile
 # or balanced
 echo balanced > /sys/firmware/acpi/platform_profile
 # or performance
 echo performance > /sys/firmware/acpi/platform_profile
-# or custom-mode = balanced-performance (not available on all models); the LED should turn pink/purple
-echo balanced-performance > /sys/firmware/acpi/platform_profile
+# custom mode: this file refuses custom, see "Custom Power Mode" below
 ```
 
 ### Custom Power Mode
@@ -151,11 +153,16 @@ If you model support the custom power mode, then you can:
 - LED should turn pink/purple
 - customnize CPU/GPU boost and TGP settings
 
-You can change to it with in the GUI: Open the GUI and select "Custom Mode" for power profile. Alternativley, you can change to it with in the command line with:
+You can change to it with in the GUI: Open the GUI and select "Custom Mode" for power profile. Alternativley, on kernel 6.14 or later, you can change to it with in the command line. The legacy `/sys/firmware/acpi/platform_profile` file refuses `custom`, so write it to the platform-profile device whose `choices` include `custom`:
 
 ```bash
-echo balanced-performance > /sys/firmware/acpi/platform_profile
+# Show the name and the choices of each platform-profile device
+grep . /sys/class/platform-profile/platform-profile-*/name /sys/class/platform-profile/platform-profile-*/choices
+# Write custom to that device (AS ROOT); replace platform-profile-0 with the device you found
+echo custom > /sys/class/platform-profile/platform-profile-0/profile
 ```
+
+The device that lists `custom` is usually the one named `lenovo-legion`. If you load `legion_laptop` with `enable_platformprofile=0`, it registers no platform-profile device; then use the `lenovo-wmi-gamezone` device if it appears and its `choices` include `custom` (see the [FAQ](faq.md#i-dont-use-gnome-how-do-i-get-a-nice-widget-for-changing-the-power-mode)).
 
 Unfortunately, the `power-profile-deamon` or `powerprofilesctl` currently do not support this mode.
 
