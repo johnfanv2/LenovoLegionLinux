@@ -10,7 +10,7 @@
 |---|---|---|
 | **第一层：内核模块无侵入共存** | `kernel_module/legion-laptop.c` | 已实现 |
 | **第二层：用户态双后端抽象** | `python/legion_linux/`（`legion.py`、`legion_gui.py`）与 `extra/service/legiond/` | 已实现 |
-| **第三层：Linux 主线上游补丁系列** | Linux `drivers/platform/x86/lenovo/`（`platform-drivers-x86@vger.kernel.org`） | 见下方补丁规格 |
+| **第三层：Linux 主线上游补丁系列** | Linux `drivers/platform/x86/lenovo/`（`platform-driver-x86@vger.kernel.org`） | 见下方补丁规格 |
 
 ### 第一层：内核模块无侵入共存
 
@@ -35,20 +35,30 @@ Python 工具集（`legion_cli`、`legion_gui`）与 `legiond` 均优先使用�
   - `ppt_pl1_spl` → `cpu_longterm_powerlimit`
   - `ppt_pl2_sppt` → `cpu_shortterm_powerlimit`
   - `ppt_pl3_fppt` → `cpu_peak_powerlimit`
-  - `ppt_apu_sppt` → `cpu_apu_sppt_powerlimit`
+  - `ppt_pl1_apu_spl` → `cpu_apu_sppt_powerlimit`
   - `ppt_cpu_cl` → `cpu_cross_loading_powerlimit`
+  - `dgpu_boost_clk` → `gpu_boost_clock`
   - `gpu_nv_ctgp` → `gpu_ctgp_powerlimit`
   - `gpu_nv_ppab` → `gpu_ppab_powerlimit`
-  - `gpu_temp_limit` → `gpu_temperature_limit`
+  - `gpu_temp` → `gpu_temperature_limit`
 - **电池养护与 Fn 锁：** 优先使用 `ideapad_acpi`（`VPC2004:00`），不存在时回退到 `legion_laptop`。
 
 ---
 
 ## 第三层：Linux 主线上游补丁系列规划（`drivers/platform/x86/lenovo/`）
 
-1.29 万行单体 `legion-laptop.c`（包含面向 2020–2022 老机型的裸 EC RAM `ioremap`/`inb`/`outb` 操作）无法直接合入主线。正确路径是将其余规整的 WMI 能力拆为 4 个独立、可审查的小补丁，基于 `linux-platform-drivers-x86` 的 `for-next` 分支提交。
+1.29 万行单体 `legion-laptop.c`（包含面向 2020–2022 老机型的裸 EC RAM `ioremap`/`inb`/`outb` 操作）无法直接合入主线。在 `pdx86` `for-next` 中，`lenovo-wmi-gamezone` 已通过黑名单（`fwbug_list`）为 `profile_support_ver >= 6` 的拯救者本原生开启 `max-power` 与 `custom`。其余规整的 WMI 能力适合拆为 3 个独立小补丁，基于 `linux-platform-drivers-x86` 的 `for-next` 分支提交：
 
-### 补丁 1/4：`platform/x86: lenovo-wmi-capdata: Add LENOVO_FAN_TABLE_DATA support`
+### 补丁 1/3：`platform/x86: lenovo-wmi-other: Add fan full-speed toggle via hwmon`
+
+- **目标文件：** `drivers/platform/x86/lenovo/wmi-other.c`
+- **WMI 方法块 GUID：** `DC2A8805-3A8C-41BA-A6F7-092E0089CD3B`（`WMAE`，已由 `lenovo-wmi-other` 绑定）
+- **Feature ID：** `LWMI_DEVICE_ID_FAN`（`0x04`）下 feature `0x02`（`0x04020000`，经 WMAE 方法 `17`/`18` 读写 EC `FNST`/`FFON` 位），由 `LENOVO_CAPABILITY_DATA_00`（`lwmi_cd00_get_data`）门控可见性。
+- **建议 `hwmon` ABI：**
+  - `pwm1_enable`：`0` = 开启风扇全速，`2` = 恢复 EC 自动温控。
+  - 在要求自定义模式的固件上仅允许在自定义模式（`0xFF`）开启 `0`，但在所有模式下均允许写 `2` 关闭全速，确保用户可随时安全退出。
+
+### 补丁 2/3：`platform/x86: lenovo-wmi-capdata: Add LENOVO_FAN_TABLE_DATA support`
 
 - **目标文件：** `drivers/platform/x86/lenovo/wmi-capdata.c` 与 `wmi-capdata.h`
 - **WMI 数据块 GUID：** `87FB2A6D-D802-48E7-9208-4576C5F5C8D8`（`LENOVO_FAN_TABLE_DATA`）
@@ -83,7 +93,7 @@ Python 工具集（`legion_cli`、`legion_gui`）与 `legiond` 均优先使用�
   - 传感器 ID：`0x01` 机身/IC、`0x04` CPU、`0x05` GPU（部分机型如 83F5/Q7CN 的风扇 1 需取 `0x01` 行）。
   - 拒绝 `fan_table_len > 10`、转速非单调递增或最大转速为 0 的异常行；保留前导 0 RPM（风扇停转档），避免档位索引偏移。
 
-### 补丁 2/4：`platform/x86: lenovo-wmi-other: Add WMI fan curve control via hwmon`
+### 补丁 3/3：`platform/x86: lenovo-wmi-other: Add WMI fan curve control via hwmon`
 
 - **目标文件：** `drivers/platform/x86/lenovo/wmi-other.c`（或独立组件 `wmi-fan.c` 绑定 `WMAB`）
 - **WMI 方法块 GUID：** `92549549-4bde-4f06-ac04-ce8bf898dbaa`（`LENOVO_FAN_METHOD`，`WMAB`）
@@ -101,25 +111,11 @@ Python 工具集（`legion_cli`、`legion_gui`）与 `legiond` 均优先使用�
 - **建议 `hwmon` ABI：**
   - `pwm1_auto_point[1-10]_pwm`（0–255 经 `DIV_ROUND_CLOSEST(pwm * 10, 255)` 映射到档位 `1..10`），并同步补充 `Documentation/ABI/testing/sysfs-class-hwmon-lenovo-wmi`。
 
-### 补丁 3/4：`platform/x86: lenovo-wmi-other: Add fan full-speed toggle via hwmon`
-
-- **目标文件：** `drivers/platform/x86/lenovo/wmi-other.c`
-- **WMI 方法块 GUID：** `DC2A8805-3A8C-41BA-A6F7-092E0089CD3B`（`WMAE`，已由 `lenovo-wmi-other` 绑定）
-- **Feature ID：** `0x04020000`（`OtherMethodFeature_FAN_FULLSPEED`，经 WMAE 方法 `0x11` / `0x12` 读写 EC `FNST`/`FFON` 位）
-- **建议 `hwmon` ABI：**
-  - `pwm1_enable`：`0` = 开启风扇全速，`2` = 恢复 EC 自动温控。
-  - 在要求自定义模式的固件上仅允许在自定义模式（`0xFF`）开启 `0`，但在所有模式下均允许写 `2` 关闭全速，确保用户可随时安全退出。
-
-### 补丁 4/4：`platform/x86: lenovo-wmi-gamezone: Add validated Legion DMI quirks`
-
-- **目标文件：** `drivers/platform/x86/lenovo/wmi-gamezone.c`
-- **目标：** 将已在真机验证的拯救者 DMI 条目（`83F5`/Q7CN、`83LU`/Q6CN、`83LY`/QNCN、`83N2`/S2CN、`83DF`/N0CN、`82WK`/KWCN）补齐到 `max-power` / `custom` quirk 列表，使主线原生暴露全部五档模式。
-
 ---
 
 ## 上游提交流程与真机验证清单
 
-向 `platform-drivers-x86@vger.kernel.org`（抄送 Hans de Goede、Ilpo Järvinen、Derek J. Clark、Mark Pearson、`linux-hwmon@vger.kernel.org`）发信前：
+向 `platform-driver-x86@vger.kernel.org`（维护者：Mark Pearson `<mpearson-lenovo@squebb.ca>`、Derek J. Clark `<derekjohn.clark@gmail.com>`、Rong Zhang `<i@rong.moe>`；pdx86：Hans de Goede `<hansg@kernel.org>`、Ilpo Järvinen `<ilpo.jarvinen@linux.intel.com>`；抄送 `linux-hwmon@vger.kernel.org`）发信前：
 
 1. 基于 `git://git.kernel.org/pub/scm/linux/kernel/git/pdx86/platform-drivers-x86.git` 的 `for-next` 分支变基。
 2. 每个 commit 通过 `scripts/checkpatch.pl --strict`（0 errors, 0 warnings）。

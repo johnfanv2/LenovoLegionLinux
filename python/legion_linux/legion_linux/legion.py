@@ -832,7 +832,7 @@ class CPUPeakPowerLimit(FirmwareAttributeIntFeature):
 
 class CPUAPUSPPTPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__("ppt_apu_sppt", os.path.join(LEGION_SYS_BASEPATH, "cpu_apu_sppt_powerlimit"), 0, 100, 1)
+        super().__init__("ppt_pl1_apu_spl", os.path.join(LEGION_SYS_BASEPATH, "cpu_apu_sppt_powerlimit"), 0, 100, 1)
 
 
 class CPUDefaultPowerLimit(IntFileFeature):
@@ -845,9 +845,9 @@ class CPUCrossLoadingPowerLimit(FirmwareAttributeIntFeature):
         super().__init__("ppt_cpu_cl", os.path.join(LEGION_SYS_BASEPATH, "cpu_cross_loading_powerlimit"), 0, 100, 1)
 
 
-class GPUBoostClock(IntFileFeature):
+class GPUBoostClock(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gpu_boost_clock"), 0, 10000, 1)
+        super().__init__("dgpu_boost_clk", os.path.join(LEGION_SYS_BASEPATH, "gpu_boost_clock"), 0, 10000, 1)
 
 
 class GPUCTGPPowerLimit(FirmwareAttributeIntFeature):
@@ -862,7 +862,7 @@ class GPUPPABPowerLimit(FirmwareAttributeIntFeature):
 
 class GPUTemperatureLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__("gpu_temp_limit", os.path.join(LEGION_SYS_BASEPATH, "gpu_temperature_limit"), 0, 120, 1)
+        super().__init__("gpu_temp", os.path.join(LEGION_SYS_BASEPATH, "gpu_temperature_limit"), 0, 120, 1)
 
 
 class YLogoLight(BoolFileFeature):
