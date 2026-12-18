@@ -130,14 +130,16 @@ GNOME 的图形小程序会用 `power-profiles-daemon` 以软件方式切换电�
 
 如果 KDE 在 `/sys/firmware/acpi/platform_profile_choices` 中只显示 `balanced` 和 `performance`，但 Legion 设备（例如 `/sys/devices/pci0000:00/0000:00:1f.0/PNP0C09:00/platform-profile/platform-profile-1/choices`）包含 `low-power`，请对照 `/sys/class/platform-profile/` 下每个设备的 `choices` 文件。如果有多个提供者同时处于活动状态（例如 `legion_laptop` 之外还有 `lenovo_wmi_gamezone`），全局可选模式会取所有提供者的交集，任一提供者不支持的模式都会消失。
 
-可以同时保留两个驱动、各司其职：以 `enable_platformprofile=0` 加载 `legion_laptop`，它便不再注册电源模式提供者，把电源模式（`platform_profile`）和功耗限制（`/sys/class/firmware-attributes/lenovo-wmi-other-*`）交给主线驱动。它自身的 `powermode` 与功耗限制属性仍在平台设备下可用；主线驱动完全不提供、也正是保留 `legion_laptop` 的原因，是风扇曲线、风扇转速和风扇全速。将
+可以同时保留两个驱动、各司其职。在启用了 `CONFIG_LENOVO_WMI_GAMEZONE` / `CONFIG_LENOVO_WMI_EVENTS` 的 Linux 6.17+ 内核上，`legion_laptop` 现已自动完成共存：模块内置 `softdep` 确保主线驱动优先加载，默认将 GameZone WMI 方法块与风扇事件块让给 `lenovo-wmi-gamezone` / `lenovo-wmi-events`，并在 WMI GameZone 机型上自动跳过重复注册 `platform-profile`（同时保留风扇曲线与风扇全速等主线尚未提供的能力）。Python 工具（`legion_gui`、`legion_cli`）和 `legiond` 也会自动优先使用 `/sys/class/platform-profile/` 下的 `lenovo-wmi-gamezone` 与 `/sys/class/firmware-attributes/` 下的 `lenovo-wmi-other`；完整三层架构与主线上游补丁规划见 [UPSTREAMING.md](UPSTREAMING.md)。
+
+如果使用旧版本驱动或希望手动指定，仍可将
 
 ```text
 options legion_laptop enable_platformprofile=0
 softdep legion_laptop pre: ideapad_laptop lenovo_wmi_gamezone lenovo_wmi_other lenovo_wmi_events lenovo_wmi_capdata
 ```
 
-写入 `/etc/modprobe.d/legion_laptop.conf`；`softdep` 行会先加载主线驱动，让它们先绑定两个驱动都声明的 WMI 设备。主线的 `custom` 配置与 `powermode` 255 是同一个固件模式；请通过名为 `lenovo-wmi-gamezone` 的设备的 `/sys/class/platform-profile/platform-profile-N/profile` 选择它，因为旧的 `/sys/firmware/acpi/platform_profile` 文件按设计拒绝 `custom`。已在 Legion Pro 5 16IRX8、内核 7.2 上验证。
+写入 `/etc/modprobe.d/legion_laptop.conf`。相反，如果手动屏蔽了 `lenovo_wmi_gamezone` 或希望在 6.17+ 内核上强制由 `legion_laptop` 注册电源模式/绑定 GameZone WMI，可传入 `force_platformprofile=1` 与/或 `bind_gamezone_wmi=1`。主线的 `custom` 配置与 `powermode` 255 是同一个固件模式；请通过名为 `lenovo-wmi-gamezone` 的设备的 `/sys/class/platform-profile/platform-profile-N/profile` 选择它，因为旧的 `/sys/firmware/acpi/platform_profile` 文件按设计拒绝 `custom`。已在 Legion Pro 5 16IRX8、内核 7.2 上验证。
 
 在拯救者 Pro 7 16IAX10H（83F5，Q7CN）、拯救者 Pro 5 16IAX10H（83LU，Q6CN）、拯救者 Legion 5 15IRX10（83LY，QNCN）和拯救者 Legion 5 15IAX10（83N2，S2CN）上，功耗限制无需上述任何配置：无论加载顺序如何，`legion_laptop` 都会把 GameZone WMI 设备留给 `lenovo_wmi_gamezone`，因此使用默认选项时 `/sys/class/firmware-attributes/lenovo-wmi-other-0`（PL1/PL2、cTGP 等）也能与它共存。此时两个驱动都会注册电源模式提供者，且选项相同（五种），全局列表不会丢失任何模式。
 
