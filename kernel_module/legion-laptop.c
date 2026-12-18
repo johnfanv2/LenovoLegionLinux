@@ -84,6 +84,7 @@
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("johnfan");
 MODULE_DESCRIPTION("Lenovo Legion laptop extras");
+MODULE_SOFTDEP("pre: ideapad_laptop lenovo_wmi_gamezone lenovo_wmi_other lenovo_wmi_events lenovo_wmi_capdata");
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
 MODULE_IMPORT_NS("EFIVAR");
@@ -114,6 +115,18 @@ module_param(enable_platformprofile, bool, 0440);
 MODULE_PARM_DESC(
 	enable_platformprofile,
 	"Enable the platform profile sysfs API to read and write the power mode.");
+
+static bool force_platformprofile;
+module_param(force_platformprofile, bool, 0440);
+MODULE_PARM_DESC(
+	force_platformprofile,
+	"Force registering legion_laptop's platform profile even when mainline lenovo-wmi-gamezone is enabled.");
+
+static bool bind_gamezone_wmi;
+module_param(bind_gamezone_wmi, bool, 0440);
+MODULE_PARM_DESC(
+	bind_gamezone_wmi,
+	"Force binding GameZone/fan event WMI devices even when mainline lenovo-wmi drivers are enabled.");
 
 static bool allow_unvalidated_fancurve;
 module_param(allow_unvalidated_fancurve, bool, 0440);
@@ -6013,6 +6026,7 @@ struct legion_private {
 #else
 	struct platform_profile_handler platform_profile_handler;
 #endif
+	bool platform_profile_registered;
 
 	struct light kbd_bl;
 	struct light ylogo_light;
@@ -10689,6 +10703,8 @@ struct legion_wmi_private {
 	 * delivers events; this driver calls its methods by GUID either way.
 	 */
 	bool gamezone_method_block;
+	/* Fan/thermal-mode event block owned by mainline lenovo-wmi-events. */
+	bool mainline_fan_event_block;
 };
 
 //static void legion_wmi_notify2(u32 value, void *context)
@@ -10782,30 +10798,59 @@ unlock:
 	// problem: we get an event just before the powermode change (from the key?),
 	// so if we notify too early, it will read the old power mode/platform profile
 	msleep(500);
+	if (priv && priv->platform_profile_registered) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
-	if (priv)
 		legion_platform_profile_notify(priv->ppdev);
 #else
-	legion_platform_profile_notify();
+		legion_platform_profile_notify();
 #endif
+	}
+}
+
+static bool legion_should_leave_gamezone_unbound(const struct model_config *conf,
+						 bool mainline_gamezone,
+						 bool force_bind)
+{
+	if (conf && conf->leave_gamezone_wmi_unbound)
+		return true;
+	return mainline_gamezone && !force_bind;
+}
+
+static bool legion_should_leave_fan_event_unbound(bool mainline_events,
+						  bool force_bind)
+{
+	return mainline_events && !force_bind;
 }
 
 static int legion_wmi_probe(struct wmi_device *wdev, const void *context)
 {
 	const struct legion_wmi_private *ctx = context;
 	struct legion_wmi_private *wpriv;
-	bool leave_unbound = false;
 
 	if (ctx->gamezone_method_block) {
+		const struct model_config *conf;
+		bool leave_unbound;
+
 		mutex_lock(&legion_shared_mutex);
-		leave_unbound = legion_shared &&
-				legion_shared->conf->leave_gamezone_wmi_unbound;
+		conf = legion_shared ? legion_shared->conf : NULL;
 		mutex_unlock(&legion_shared_mutex);
-	}
-	if (leave_unbound) {
-		dev_info(&wdev->dev,
-			 "Leaving GameZone WMI to lenovo-wmi-gamezone\n");
-		return -ENODEV;
+
+		leave_unbound = legion_should_leave_gamezone_unbound(
+			conf, IS_ENABLED(CONFIG_LENOVO_WMI_GAMEZONE),
+			bind_gamezone_wmi);
+		if (leave_unbound) {
+			dev_info(&wdev->dev,
+				 "Leaving GameZone WMI to lenovo-wmi-gamezone\n");
+			return -ENODEV;
+		}
+	} else if (ctx->mainline_fan_event_block) {
+		if (legion_should_leave_fan_event_unbound(
+			    IS_ENABLED(CONFIG_LENOVO_WMI_EVENTS),
+			    bind_gamezone_wmi)) {
+			dev_info(&wdev->dev,
+				 "Leaving fan event WMI to lenovo-wmi-events\n");
+			return -ENODEV;
+		}
 	}
 
 	wpriv = devm_kzalloc(&wdev->dev, sizeof(*wpriv), GFP_KERNEL);
@@ -10827,7 +10872,8 @@ static const struct legion_wmi_private legion_wmi_context_gamezone_methods = {
 	.gamezone_method_block = true
 };
 static const struct legion_wmi_private legion_wmi_context_a = {
-	.event = LEGION_EVENT_A
+	.event = LEGION_EVENT_A,
+	.mainline_fan_event_block = true
 };
 static const struct legion_wmi_private legion_wmi_context_b = {
 	.event = LEGION_EVENT_B
@@ -11055,6 +11101,20 @@ static const struct platform_profile_ops legion_platform_profile_ops = {
 };
 #endif
 
+static bool legion_should_register_platform_profile(
+	bool enable_param, bool force_param, bool mainline_gamezone,
+	enum access_method powermode_method, bool has_gamezone_guid)
+{
+	if (!enable_param)
+		return false;
+	if (powermode_method == ACCESS_METHOD_NO_ACCESS)
+		return false;
+	if (mainline_gamezone && !force_param &&
+	    powermode_method == ACCESS_METHOD_WMI && has_gamezone_guid)
+		return false;
+	return true;
+}
+
 static int legion_platform_profile_init(struct legion_private *priv)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
@@ -11063,6 +11123,8 @@ static int legion_platform_profile_init(struct legion_private *priv)
 	int err;
 #endif
 
+	priv->platform_profile_registered = false;
+
 	if (!enable_platformprofile) {
 		pr_info("Skipping creating platform profile support because enable_platformprofile is false\n");
 		return 0;
@@ -11070,6 +11132,15 @@ static int legion_platform_profile_init(struct legion_private *priv)
 
 	if (priv->conf->access_method_powermode == ACCESS_METHOD_NO_ACCESS) {
 		pr_info("Skipping creating platform profile support because this model has no powermode access method\n");
+		return 0;
+	}
+
+	if (!legion_should_register_platform_profile(
+		    enable_platformprofile, force_platformprofile,
+		    IS_ENABLED(CONFIG_LENOVO_WMI_GAMEZONE),
+		    priv->conf->access_method_powermode,
+		    wmi_has_guid(LEGION_WMI_GAMEZONE_GUID))) {
+		pr_info("Skipping platform profile registration because mainline lenovo-wmi-gamezone owns GameZone WMI (pass force_platformprofile=1 to override)\n");
 		return 0;
 	}
 
@@ -11116,19 +11187,21 @@ static int legion_platform_profile_init(struct legion_private *priv)
 		return err;
 #endif
 
+	priv->platform_profile_registered = true;
 	return 0;
 }
 
 static void legion_platform_profile_exit(struct legion_private *priv)
 {
-	if (!enable_platformprofile) {
-		pr_info("Skipping unloading platform profile support because enable_platformprofile is false\n");
+	if (!priv->platform_profile_registered) {
+		pr_info("Skipping unloading platform profile support because it was not registered\n");
 		return;
 	}
 	pr_info("Unloading legion platform profile\n");
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 14, 0)
 	platform_profile_remove();
 #endif
+	priv->platform_profile_registered = false;
 	pr_info("Unloading legion platform profile done\n");
 }
 
