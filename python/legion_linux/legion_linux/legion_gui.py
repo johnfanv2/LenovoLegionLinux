@@ -674,7 +674,7 @@ class LegionController:
         self.show_root_dialog = (not self.model.is_root_user()) and (not use_legion_cli_to_write)
         self.monitoring_threadpool = QThreadPool()
         self.monitoring_worker = MonitorWorker(None)
-        self.platform_profile_path = PLATFORM_PROFILE_PATH
+        self.platform_profile_path = self.model.platform_profile.filename or PLATFORM_PROFILE_PATH
         self.platform_profile_watcher = QFileSystemWatcher()
         self.platform_profile_watcher.fileChanged.connect(self.on_platform_profile_changed)
         self.fancurve_refresh_timer = QTimer()

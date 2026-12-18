@@ -37,6 +37,11 @@ if kernel_version >= (7, 0, 0):
 else:
     LEGION_SYS_BASEPATH = "/sys/module/legion_laptop/drivers/platform:legion/PNP0C09:00"
 IDEAPAD_SYS_BASEPATH = "/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00"
+PLATFORM_PROFILE_CLASS_DIR = "/sys/class/platform-profile"
+FIRMWARE_ATTRIBUTES_DIR = "/sys/class/firmware-attributes"
+PLATFORM_PROFILE_ACPI_PATH = "/sys/firmware/acpi/platform_profile"
+PLATFORM_PROFILE_ACPI_CHOICES_PATH = "/sys/firmware/acpi/platform_profile_choices"
+PLATFORM_PROFILE_PROVIDER_PRIORITY = ("lenovo-wmi-gamezone", "lenovo-legion")
 LBLDVC_FILE = "/sys/firmware/efi/efivars/LBLDVC-871455d1-5576-4fb8-9865-af0824463c9f"
 LBLDESP_FILE = "/sys/firmware/efi/efivars/LBLDESP-871455d0-5576-4fb8-9865-af0824463b9e"
 
@@ -486,7 +491,12 @@ class FanUnlock(BoolFileFeature):
 
 class BatteryConservation(BoolFileFeature):
     def __init__(self, rapidcharging_feature):
-        super().__init__(os.path.join(IDEAPAD_SYS_BASEPATH, "conservation_mode"))
+        super().__init__(
+            [
+                os.path.join(IDEAPAD_SYS_BASEPATH, "conservation_mode"),
+                os.path.join(LEGION_SYS_BASEPATH, "battery_conservation"),
+            ]
+        )
         self.rapidcharging_feature = rapidcharging_feature
 
     def set(self, value):
@@ -518,7 +528,12 @@ class RapidChargingFeature(BoolFileFeature):
 
 class FnLockFeature(BoolFileFeature):
     def __init__(self):
-        super().__init__(os.path.join(IDEAPAD_SYS_BASEPATH, "fn_lock"))
+        super().__init__(
+            [
+                os.path.join(IDEAPAD_SYS_BASEPATH, "fn_lock"),
+                os.path.join(LEGION_SYS_BASEPATH, "fn_lock"),
+            ]
+        )
 
 
 class WinkeyFeature(BoolFileFeature):
@@ -574,32 +589,74 @@ class MaximumFanSpeedFeature(BoolFileFeature):
         super().__init__(os.path.join(LEGION_SYS_BASEPATH, "fan_fullspeed"))
 
 
-class PlatformProfileFeature(FileFeature):
-    """Power mode (ACPI platform profile).
+def find_platform_profile_paths(
+    class_dir: str = PLATFORM_PROFILE_CLASS_DIR,
+    legion_basepath: str = LEGION_SYS_BASEPATH,
+    acpi_profile_path: str = PLATFORM_PROFILE_ACPI_PATH,
+    acpi_choices_path: str = PLATFORM_PROFILE_ACPI_CHOICES_PATH,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve the active platform-profile (profile, choices) path pair.
 
-    Prefers legion-laptop's own platform-profile class device, which is the
-    only provider that exposes the custom/max-power modes. Falls back to any
-    other registered platform-profile handler (e.g. ideapad-laptop) and
-    finally to the global /sys/firmware/acpi/platform_profile interface, so
-    the power mode can still be shown and switched when legion-laptop is not
-    loaded (this is how versions before 0.1.0 worked).
+    Prefers the mainline ``lenovo-wmi-gamezone`` class provider when present so
+    both standard profiles and ``custom``/``max-power`` work without needing
+    ``legion_laptop``'s duplicate provider. Falls back to ``lenovo-legion``,
+    then any other ``/sys/class/platform-profile/`` provider, and finally the
+    legacy ``/sys/firmware/acpi/platform_profile`` interface.
+    """
+    providers: List[Tuple[str, str, str]] = []
+    for entry in sorted(glob.glob(os.path.join(class_dir, "platform-profile-*"))):
+        profile_file = os.path.join(entry, "profile")
+        choices_file = os.path.join(entry, "choices")
+        if not os.path.exists(profile_file):
+            continue
+        provider_name = ""
+        name_file = os.path.join(entry, "name")
+        if os.path.exists(name_file):
+            try:
+                with open(name_file, "r", encoding=DEFAULT_ENCODING) as filepointer:
+                    provider_name = filepointer.read().strip()
+            except OSError:
+                provider_name = ""
+        providers.append((provider_name, profile_file, choices_file))
+
+    for preferred in PLATFORM_PROFILE_PROVIDER_PRIORITY:
+        for provider_name, profile_file, choices_file in providers:
+            if provider_name == preferred:
+                return profile_file, choices_file
+
+    legion_matches = sorted(glob.glob(os.path.join(legion_basepath, "platform-profile/platform-profile-[0-9]/profile")))
+    if legion_matches:
+        profile_file = legion_matches[0]
+        return profile_file, os.path.join(os.path.dirname(profile_file), "choices")
+
+    if providers:
+        _, profile_file, choices_file = providers[0]
+        return profile_file, choices_file
+
+    if os.path.exists(acpi_profile_path):
+        return acpi_profile_path, acpi_choices_path
+
+    return None, None
+
+
+class PlatformProfileFeature(FileFeature):
+    """Power mode (ACPI / WMI platform profile).
+
+    Prefers the mainline ``lenovo-wmi-gamezone`` provider when active, then
+    ``legion_laptop``'s own ``lenovo-legion`` provider, then any other
+    registered platform-profile handler (e.g. ``ideapad-laptop``), and finally
+    the legacy ``/sys/firmware/acpi/platform_profile`` interface.
     """
 
     def __init__(self):
-        super().__init__(
-            [
-                LEGION_SYS_BASEPATH + "/platform-profile/platform-profile-[0-9]/profile",
-                "/sys/class/platform-profile/platform-profile-[0-9]/profile",
-                "/sys/firmware/acpi/platform_profile",
-            ]
+        profile_path, choices_path = find_platform_profile_paths(
+            class_dir=PLATFORM_PROFILE_CLASS_DIR,
+            legion_basepath=LEGION_SYS_BASEPATH,
+            acpi_profile_path=PLATFORM_PROFILE_ACPI_PATH,
+            acpi_choices_path=PLATFORM_PROFILE_ACPI_CHOICES_PATH,
         )
-        self.choices = StrFileFeature(
-            [
-                LEGION_SYS_BASEPATH + "/platform-profile/platform-profile-[0-9]/choices",
-                "/sys/class/platform-profile/platform-profile-[0-9]/choices",
-                "/sys/firmware/acpi/platform_profile_choices",
-            ]
-        )
+        super().__init__([profile_path] if profile_path else [])
+        self.choices = StrFileFeature([choices_path] if choices_path else [])
         # All names the kernel platform_profile core can report; values not
         # listed in the firmware/driver choices file are filtered out below.
         self.all_values = [
@@ -687,6 +744,67 @@ class BatteryCurrentCapacityPercentage(FloatFileFeature):
         return super().get()
 
 
+class FirmwareAttributeIntFeature(IntFileFeature):
+    """Integer tuning control preferring mainline ``lenovo-wmi-other`` attributes.
+
+    When mainline ``lenovo-wmi-other`` exposes ``<attr>/current_value`` under
+    ``/sys/class/firmware-attributes/lenovo-wmi-other*/attributes/`` and it is
+    readable (i.e. ``lenovo-wmi-gamezone`` is bound), reads/writes go through
+    the standard kernel interface and min/max/step are read dynamically from
+    ``min_value``, ``max_value``, and ``scalar_increment``. Otherwise falls
+    back transparently to ``legion_laptop``'s legacy sysfs attribute.
+    """
+
+    def __init__(
+        self,
+        fw_attr_name: str,
+        legacy_path: str,
+        limit_low_default: int = 0,
+        limit_up_default: int = 255,
+        step_default: int = 1,
+    ):
+        self._fw_attr_dir: Optional[str] = None
+        selected = self._select_path(fw_attr_name, legacy_path)
+        super().__init__([selected] if selected else [], limit_low_default, limit_up_default, step_default)
+
+    def _select_path(self, fw_attr_name: str, legacy_path: str) -> Optional[str]:
+        fw_pattern = os.path.join(
+            FIRMWARE_ATTRIBUTES_DIR, "lenovo-wmi-other*", "attributes", fw_attr_name, "current_value"
+        )
+        for candidate in sorted(glob.glob(fw_pattern)):
+            try:
+                with open(candidate, "r", encoding=DEFAULT_ENCODING) as filepointer:
+                    int(filepointer.read().strip())
+                self._fw_attr_dir = os.path.dirname(candidate)
+                return candidate
+            except (OSError, ValueError):
+                # e.g. -EINVAL while lenovo-wmi-gamezone has no bound device;
+                # fall back to legion_laptop's attribute if present.
+                continue
+        if os.path.exists(legacy_path):
+            return legacy_path
+        return None
+
+    def _read_optional_int(self, filename: str, default: int) -> int:
+        if not self._fw_attr_dir:
+            return default
+        path = os.path.join(self._fw_attr_dir, filename)
+        try:
+            with open(path, "r", encoding=DEFAULT_ENCODING) as filepointer:
+                return int(filepointer.read().strip())
+        except (OSError, ValueError):
+            return default
+
+    def get_limits_and_step(self):
+        if self._fw_attr_dir:
+            low = self._read_optional_int("min_value", self.limit_low_default)
+            high = self._read_optional_int("max_value", self.limit_up_default)
+            step = self._read_optional_int("scalar_increment", self.step_default)
+            if low <= high and step > 0:
+                return (low, high, step)
+        return super().get_limits_and_step()
+
+
 class CPUOverclock(BoolFileFeature):
     def __init__(self):
         super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_oc"))
@@ -697,24 +815,24 @@ class GPUOverclock(BoolFileFeature):
         super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gpu_oc"))
 
 
-class CPUShorttermPowerLimit(IntFileFeature):
+class CPUShorttermPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_shortterm_powerlimit"), 5, 200, 1)
+        super().__init__("ppt_pl2_sppt", os.path.join(LEGION_SYS_BASEPATH, "cpu_shortterm_powerlimit"), 5, 200, 1)
 
 
-class CPULongtermPowerLimit(IntFileFeature):
+class CPULongtermPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_longterm_powerlimit"), 5, 200, 1)
+        super().__init__("ppt_pl1_spl", os.path.join(LEGION_SYS_BASEPATH, "cpu_longterm_powerlimit"), 5, 200, 1)
 
 
-class CPUPeakPowerLimit(IntFileFeature):
+class CPUPeakPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_peak_powerlimit"), 0, 200, 1)
+        super().__init__("ppt_pl3_fppt", os.path.join(LEGION_SYS_BASEPATH, "cpu_peak_powerlimit"), 0, 200, 1)
 
 
-class CPUAPUSPPTPowerLimit(IntFileFeature):
+class CPUAPUSPPTPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_apu_sppt_powerlimit"), 0, 100, 1)
+        super().__init__("ppt_apu_sppt", os.path.join(LEGION_SYS_BASEPATH, "cpu_apu_sppt_powerlimit"), 0, 100, 1)
 
 
 class CPUDefaultPowerLimit(IntFileFeature):
@@ -722,9 +840,9 @@ class CPUDefaultPowerLimit(IntFileFeature):
         super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_default_powerlimit"), 0, 100, 1)
 
 
-class CPUCrossLoadingPowerLimit(IntFileFeature):
+class CPUCrossLoadingPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "cpu_cross_loading_powerlimit"), 0, 100, 1)
+        super().__init__("ppt_cpu_cl", os.path.join(LEGION_SYS_BASEPATH, "cpu_cross_loading_powerlimit"), 0, 100, 1)
 
 
 class GPUBoostClock(IntFileFeature):
@@ -732,19 +850,19 @@ class GPUBoostClock(IntFileFeature):
         super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gpu_boost_clock"), 0, 10000, 1)
 
 
-class GPUCTGPPowerLimit(IntFileFeature):
+class GPUCTGPPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gpu_ctgp_powerlimit"), 0, 200, 1)
+        super().__init__("gpu_nv_ctgp", os.path.join(LEGION_SYS_BASEPATH, "gpu_ctgp_powerlimit"), 0, 200, 1)
 
 
-class GPUPPABPowerLimit(IntFileFeature):
+class GPUPPABPowerLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gpu_ppab_powerlimit"), 0, 200, 1)
+        super().__init__("gpu_nv_ppab", os.path.join(LEGION_SYS_BASEPATH, "gpu_ppab_powerlimit"), 0, 200, 1)
 
 
-class GPUTemperatureLimit(IntFileFeature):
+class GPUTemperatureLimit(FirmwareAttributeIntFeature):
     def __init__(self):
-        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gpu_temperature_limit"), 0, 120, 1)
+        super().__init__("gpu_temp_limit", os.path.join(LEGION_SYS_BASEPATH, "gpu_temperature_limit"), 0, 120, 1)
 
 
 class YLogoLight(BoolFileFeature):
