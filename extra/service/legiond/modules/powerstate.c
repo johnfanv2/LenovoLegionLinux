@@ -27,11 +27,15 @@ POWER_STATE get_powerstate(void)
 	}
 
 	char profile[30];
+	char resolved_profile[PATH_MAX];
+	const char *active_profile = resolve_profile_path(
+		resolved_profile, sizeof(resolved_profile));
 
 	{
-		auto_stream fp = fopen(profile_path, "r");
+		auto_stream fp = fopen(active_profile, "r");
 		if (fp == NULL) {
-			printf("failed to open power profile file\n");
+			printf("failed to open power profile file %s\n",
+			       active_profile);
 			return P_ERROR_PROFILE;
 		}
 

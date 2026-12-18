@@ -615,8 +615,11 @@ int main(void)
 		perror("inotify_init");
 		return 1;
 	}
+	char resolved_profile[PATH_MAX];
+	const char *watched_profile =
+		resolve_profile_path(resolved_profile, sizeof(resolved_profile));
 	struct watch_state watches;
-	watch_init(&watches, inotify_fd, profile_path, ac_path, ac_path_alt);
+	watch_init(&watches, inotify_fd, watched_profile, ac_path, ac_path_alt);
 
 	auto_free char *buffer = malloc(BUF_LEN);
 	if (buffer == NULL) {
