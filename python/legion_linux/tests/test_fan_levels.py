@@ -291,6 +291,45 @@ class FanCurveIOLevelTest(unittest.TestCase):
             # drives both fans, so fan 1's pwm selects fan 2's level
             self.assertEqual(io.get_fan_2_speed_rpm(1), 4600)
 
+    def test_read_fan_curve_succeeds_with_only_fan1_ladder_and_no_pwm2(self):
+        """Regression test for #686: single fan1 ladder without pwm2 must not crash read_fan_curve."""
+        io = self.make_io(
+            {
+                "fan1_level_rpm_table": " ".join(map(str, FAN1_LADDER)) + "\n",
+                "pwm1_auto_point1_pwm": "26\n",
+                "pwm1_auto_point2_pwm": "255\n",
+            }
+        )
+        with (
+            mock.patch.object(io, "has_fan_2_speed", return_value=False),
+            mock.patch.object(io, "has_acceleration_curve", return_value=False),
+            mock.patch.object(io, "get_active_point_count", return_value=2),
+            mock.patch.object(io, "get_point_count", return_value=2),
+            mock.patch.object(io, "_read_file_or", return_value=0),
+            mock.patch.object(io, "get_minifancuve", return_value=False),
+        ):
+            curve = io.read_fan_curve()
+        self.assertEqual([(e.fan1_speed, e.fan2_speed) for e in curve.entries], [(1700, 1700), (5400, 5400)])
+
+    def test_read_fan_curve_uses_fan2_ladder_when_both_ladders_present_without_pwm2(self):
+        io = self.make_io(
+            {
+                "fan1_level_rpm_table": " ".join(map(str, FAN1_LADDER)) + "\n",
+                "fan2_level_rpm_table": " ".join(map(str, FAN2_LADDER)) + "\n",
+                "pwm1_auto_point1_pwm": "230\n",  # level 9: 4400 / 4600
+            }
+        )
+        with (
+            mock.patch.object(io, "has_fan_2_speed", return_value=False),
+            mock.patch.object(io, "has_acceleration_curve", return_value=False),
+            mock.patch.object(io, "get_active_point_count", return_value=1),
+            mock.patch.object(io, "get_point_count", return_value=1),
+            mock.patch.object(io, "_read_file_or", return_value=0),
+            mock.patch.object(io, "get_minifancuve", return_value=False),
+        ):
+            curve = io.read_fan_curve()
+        self.assertEqual([(e.fan1_speed, e.fan2_speed) for e in curve.entries], [(4400, 4600)])
+
 
 class LevelTableBiosGuardTest(unittest.TestCase):
     """LPCN firmware takes levels; an older module still reports percent."""

@@ -1785,7 +1785,9 @@ class FanCurveIO(Feature):
         for point_id in range(1, active_count + 1):
             fan1_speed = self._get_speed_rpm(point_id, 0, tables)
             fan2_speed = (
-                self._get_speed_rpm(point_id, 1, tables) if (has_fan_2_speed or tables is not None) else fan1_speed
+                self._get_speed_rpm(point_id, 1, tables)
+                if (has_fan_2_speed or (tables is not None and tables[1] is not None))
+                else fan1_speed
             )
             temperatures = {
                 name: self._read_file_or(self.hwmon_path + pattern.format(point_id), 0)
