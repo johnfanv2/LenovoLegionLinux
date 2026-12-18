@@ -236,6 +236,15 @@ class Feature:
         return False
 
 
+def parse_bool_str(value: str) -> bool:
+    parsed = str(value).strip().lower()
+    if parsed in ("1", "true", "yes", "on"):
+        return True
+    if parsed in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"Invalid boolean value {value}")
+
+
 class BoolSettingFeature(Feature):
 
     def __init__(self, name) -> None:
@@ -252,14 +261,7 @@ class BoolSettingFeature(Feature):
         self._notify()
 
     def set_str_value(self, value: str):
-        parsed = str(value).strip().lower()
-        if parsed in ("1", "true", "yes", "on"):
-            enabled = True
-        elif parsed in ("0", "false", "no", "off"):
-            enabled = False
-        else:
-            raise ValueError(f"Invalid boolean value {value}")
-        return self.set(enabled)
+        return self.set(parse_bool_str(value))
 
     def get(self) -> bool:
         return self.value
@@ -379,6 +381,9 @@ class StrFileFeature(FileFeature):
 
 
 class BoolFileFeature(FileFeature):
+
+    def set_str_value(self, value: str):
+        return self.set(parse_bool_str(value))
 
     def set(self, value: bool):
         value = bool(value)
