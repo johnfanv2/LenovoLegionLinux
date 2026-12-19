@@ -39,7 +39,7 @@ class SmartFanTempTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = SMARTFAN.read_text()
-        cls.harness = "log() { :; }\n" + "\n".join(extract(source, name) for name in FUNCTIONS)
+        cls.harness = 'log() { :; }\nLEGION_HWMON=""\n' + "\n".join(extract(source, name) for name in FUNCTIONS)
 
     def run_bash(self, script, env=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -136,6 +136,36 @@ echo ok
                 'find_hwmon\necho "$CPU_HWMON|$GPU_HWMON"\n'
             )
             self.assertEqual(self.run_bash(script), f"{cpu}|{gpu}")
+
+    def test_find_hwmon_finds_legion_gpu_sensor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legion = self.hwmon(directory, "hwmon10", gpu_temp=41000)
+            (legion / "name").write_text("legion_hwmon")
+            script = (
+                f'HWMON_ROOT="{directory}"\nCPU_HWMON=""\nGPU_HWMON=""\nLEGION_HWMON=""\n'
+                'find_hwmon\necho "$LEGION_HWMON"\n'
+            )
+            self.assertEqual(self.run_bash(script), str(legion))
+
+    def test_legion_gpu_sensor_wins_over_cpu_core_fallback(self):
+        """On NVIDIA laptops GPU_HWMON is empty and CPU temp2 is a CPU core."""
+        with tempfile.TemporaryDirectory() as directory:
+            cpu = self.hwmon(directory, "hwmon5", cpu_temp=45000, gpu_temp=99000)
+            legion = self.hwmon(directory, "hwmon10", gpu_temp=61000)
+            script = (
+                f'CPU_HWMON="{cpu}"\nGPU_HWMON=""\nLEGION_HWMON="{legion}"\n'
+                'get_max_temp\n'
+            )
+            self.assertEqual(self.run_bash(script), "61")
+
+    def test_cpu_temp2_fallback_still_used_without_legion_hwmon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cpu = self.hwmon(directory, "hwmon5", cpu_temp=45000, gpu_temp=77000)
+            script = (
+                f'CPU_HWMON="{cpu}"\nGPU_HWMON=""\nLEGION_HWMON=""\n'
+                'get_max_temp\n'
+            )
+            self.assertEqual(self.run_bash(script), "77")
 
 
 if __name__ == "__main__":

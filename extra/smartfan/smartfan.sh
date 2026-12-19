@@ -64,6 +64,12 @@ find_hwmon() {
                 GPU_HWMON="$hwmon"
                 log "Found GPU hwmon: $hwmon ($name)"
             fi
+            # NVIDIA's proprietary driver exposes no hwmon device; the kernel
+            # module's legion_hwmon carries the GPU temperature in temp2_input.
+            if [[ "$name" == *"legion_hwmon"* ]] && [ -f "$hwmon/temp2_input" ]; then
+                LEGION_HWMON="$hwmon"
+                log "Found Legion hwmon: $hwmon ($name)"
+            fi
         fi
     done
     
@@ -71,7 +77,7 @@ find_hwmon() {
     # and reading an unrelated sensor is indistinguishable from a working one.
     # Leave the paths unset so get_max_temp reports the failure instead.
     [ -z "$CPU_HWMON" ] && log "Warning: no CPU hwmon sensor found (looked for coretemp/k10temp/zenpower)"
-    [ -z "$GPU_HWMON" ] && log "Warning: no GPU hwmon sensor found (looked for amdgpu/nouveau)"
+    [ -z "$GPU_HWMON" ] && [ -z "$LEGION_HWMON" ] && log "Warning: no GPU hwmon sensor found (looked for amdgpu/nouveau/legion_hwmon)"
 }
 
 get_profile() {
@@ -175,6 +181,10 @@ get_max_temp() {
 
     if [ -f "$gpu_file" ]; then
         gpu_temp=$(cat "$gpu_file" 2>/dev/null)
+        [ -n "$gpu_temp" ] && got=1
+    fi
+    if [ -z "$gpu_temp" ] && [ -n "$LEGION_HWMON" ] && [ -f "$LEGION_HWMON/temp2_input" ]; then
+        gpu_temp=$(cat "$LEGION_HWMON/temp2_input" 2>/dev/null)
         [ -n "$gpu_temp" ] && got=1
     fi
     if [ -z "$gpu_temp" ] && [ -f "$CPU_HWMON/temp2_input" ]; then
