@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 SMARTFAN = Path(__file__).resolve().parents[1] / "extra/smartfan/smartfan.sh"
+TURBOON = Path(__file__).resolve().parents[1] / "extra/smartfan/turboon.sh"
 FUNCTIONS = ("find_hwmon", "get_profile", "get_max_temp", "profile_max_temp", "resolve_temp", "fan_value")
 
 
@@ -192,6 +193,25 @@ echo ok
     def test_missing_dmi_keeps_legacy_fan_value(self):
         script = 'DMI_ROOT="/nonexistent/dmi"\nfan_value 38\n'
         self.assertEqual(self.run_bash(script), "3800")
+
+    def test_turboon_uses_model_aware_max_value(self):
+        """turboon.sh used to hardcode 10000 (0x10 0x27), which is only
+        1600 RPM on 83DG; model-aware 100% must be 56 (0x38) there."""
+        source = TURBOON.read_text()
+        self.assertIn('val=$(fan_value 100)', source)
+        self.assertIn("$b0, $b1, 0x00, 0x00", source)
+        harness = "set -u\n" + extract(source, "fan_value")
+        with tempfile.TemporaryDirectory() as directory:
+            for model, expected in (("83DG", "56"), ("83KY", "10000"), (None, "10000")):
+                with self.subTest(model=model):
+                    dmi = Path(directory, str(model))
+                    dmi.mkdir()
+                    if model is not None:
+                        (dmi / "product_name").write_text(model + "\n")
+                    path = Path(directory, "harness.sh")
+                    path.write_text(f'DMI_ROOT="{dmi}"\n{harness}\nfan_value 100\n')
+                    result = subprocess.run(["bash", str(path)], capture_output=True, text=True, check=True)
+                    self.assertEqual(result.stdout.strip(), expected)
 
 
 if __name__ == "__main__":
