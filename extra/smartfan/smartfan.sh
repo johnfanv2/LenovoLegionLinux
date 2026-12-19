@@ -8,6 +8,8 @@ PIDFILE="$RUNDIR/pid"
 ACPI_CALL="/proc/acpi/call"
 # Overridable so the sensor detection can be exercised against a fake tree.
 HWMON_ROOT="${HWMON_ROOT:-/sys/class/hwmon}"
+# Overridable so the model-specific fan encoding can be tested.
+DMI_ROOT="${DMI_ROOT:-/sys/class/dmi/id}"
 STOPFILE="$RUNDIR/stop"
 PAUSEFILE="$RUNDIR/pause"
 LOG="$RUNDIR/log"
@@ -112,13 +114,26 @@ get_profile() {
     esac
 }
 
+# Convert a fan percentage to the WMAE 0x12 value. On 83DG (Legion 5 16IRX9)
+# the EC reads the low byte as target RPM / 100 (max 56 = 5600 RPM, fan1_max),
+# so 38% -> 21 -> about 2100 RPM. Other models, including 83KY, keep the
+# original pct * 100 encoding until their EC is probed.
+fan_value() {
+    local pct=$1
+    case "$(cat "$DMI_ROOT/product_name" 2>/dev/null)" in
+        83DG) echo $((pct * 56 / 100)) ;;
+        *) echo $((pct * 100)) ;;
+    esac
+}
+
 set_fan_speed() {
     local pct=$1
     # Ensure valid range
     if [ "$pct" -lt 20 ]; then pct=20; fi
     if [ "$pct" -gt 100 ]; then pct=100; fi
     
-    local val=$((pct * 100))
+    local val
+    val=$(fan_value "$pct")
     local b0
     b0=$(printf '0x%02x' $((val & 0xFF)))
     local b1

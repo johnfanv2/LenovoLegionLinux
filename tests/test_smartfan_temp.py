@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 SMARTFAN = Path(__file__).resolve().parents[1] / "extra/smartfan/smartfan.sh"
-FUNCTIONS = ("find_hwmon", "get_profile", "get_max_temp", "profile_max_temp", "resolve_temp")
+FUNCTIONS = ("find_hwmon", "get_profile", "get_max_temp", "profile_max_temp", "resolve_temp", "fan_value")
 
 
 def extract(source, name):
@@ -166,6 +166,32 @@ echo ok
                 'get_max_temp\n'
             )
             self.assertEqual(self.run_bash(script), "77")
+
+    def dmi(self, directory, product_name):
+        path = Path(directory, "dmi")
+        path.mkdir()
+        (path / "product_name").write_text(product_name + "\n")
+        return path
+
+    def test_83dg_fan_value_scales_to_rpm_hundreds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmi = self.dmi(directory, "83DG")
+            for pct, expected in ((20, 11), (30, 16), (37, 20), (38, 21), (100, 56)):
+                with self.subTest(pct=pct):
+                    script = f'DMI_ROOT="{dmi}"\nfan_value {pct}\n'
+                    self.assertEqual(self.run_bash(script), str(expected))
+
+    def test_other_models_keep_legacy_fan_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmi = self.dmi(directory, "83KY")
+            for pct, expected in ((20, 2000), (37, 3700), (100, 10000)):
+                with self.subTest(pct=pct):
+                    script = f'DMI_ROOT="{dmi}"\nfan_value {pct}\n'
+                    self.assertEqual(self.run_bash(script), str(expected))
+
+    def test_missing_dmi_keeps_legacy_fan_value(self):
+        script = 'DMI_ROOT="/nonexistent/dmi"\nfan_value 38\n'
+        self.assertEqual(self.run_bash(script), "3800")
 
 
 if __name__ == "__main__":
