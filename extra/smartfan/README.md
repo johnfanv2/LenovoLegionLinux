@@ -15,6 +15,7 @@ A shell-based smart fan control daemon for Lenovo Legion 7 (Gen 10+) laptops usi
 ## Supported Hardware
 
 - Lenovo Legion 7 16IRX9 (Gen 9/10) — tested and confirmed
+- Lenovo Legion 5 16IRX9 (83DG) — tested and confirmed (EC fan value encoding is detected from DMI)
 - Should work on other Legion 7/Pro models with `\_SB_.GZFD.WMAE` fan control method
 
 ## Fan Speed Ranges by Mode
