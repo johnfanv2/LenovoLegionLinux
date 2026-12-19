@@ -1250,6 +1250,12 @@ static const struct model_config model_nmcn = {
 	.fanfullspeed_requires_custom_powermode = true,
 	.skip_ic_temp = true,
 	.skip_fan_maxspeed = true,
+	/* v0 fan target bytes 0xC600/0xC601 read 0x01 regardless of fan
+	 * speed on 83DG (EC 0x5507, issue #692; 0xC600..0xC603 dumped in
+	 * #676 as 01 01 01 01), so fan1_target/fan2_target report a
+	 * constant 100; hide them like model_n0cn.
+	 */
+	.skip_fan_target = true,
 	.has_fancurve_defaults = true,
 	.acpi_check_dev = false,
 	.ramio_physical_start = 0xFE0B0400,
