@@ -18,7 +18,8 @@ import unittest
 from pathlib import Path
 
 SMARTFAN = Path(__file__).resolve().parents[1] / "extra/smartfan/smartfan.sh"
-FUNCTIONS = ("find_hwmon", "get_profile", "get_max_temp", "profile_max_temp", "resolve_temp")
+TURBOON = Path(__file__).resolve().parents[1] / "extra/smartfan/turboon.sh"
+FUNCTIONS = ("find_hwmon", "get_profile", "get_max_temp", "profile_max_temp", "resolve_temp", "fan_value")
 
 
 def extract(source, name):
@@ -39,7 +40,7 @@ class SmartFanTempTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = SMARTFAN.read_text()
-        cls.harness = "log() { :; }\n" + "\n".join(extract(source, name) for name in FUNCTIONS)
+        cls.harness = 'log() { :; }\nLEGION_HWMON=""\n' + "\n".join(extract(source, name) for name in FUNCTIONS)
 
     def run_bash(self, script, env=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -136,6 +137,81 @@ echo ok
                 'find_hwmon\necho "$CPU_HWMON|$GPU_HWMON"\n'
             )
             self.assertEqual(self.run_bash(script), f"{cpu}|{gpu}")
+
+    def test_find_hwmon_finds_legion_gpu_sensor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legion = self.hwmon(directory, "hwmon10", gpu_temp=41000)
+            (legion / "name").write_text("legion_hwmon")
+            script = (
+                f'HWMON_ROOT="{directory}"\nCPU_HWMON=""\nGPU_HWMON=""\nLEGION_HWMON=""\n'
+                'find_hwmon\necho "$LEGION_HWMON"\n'
+            )
+            self.assertEqual(self.run_bash(script), str(legion))
+
+    def test_legion_gpu_sensor_wins_over_cpu_core_fallback(self):
+        """On NVIDIA laptops GPU_HWMON is empty and CPU temp2 is a CPU core."""
+        with tempfile.TemporaryDirectory() as directory:
+            cpu = self.hwmon(directory, "hwmon5", cpu_temp=45000, gpu_temp=99000)
+            legion = self.hwmon(directory, "hwmon10", gpu_temp=61000)
+            script = (
+                f'CPU_HWMON="{cpu}"\nGPU_HWMON=""\nLEGION_HWMON="{legion}"\n'
+                'get_max_temp\n'
+            )
+            self.assertEqual(self.run_bash(script), "61")
+
+    def test_cpu_temp2_fallback_still_used_without_legion_hwmon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cpu = self.hwmon(directory, "hwmon5", cpu_temp=45000, gpu_temp=77000)
+            script = (
+                f'CPU_HWMON="{cpu}"\nGPU_HWMON=""\nLEGION_HWMON=""\n'
+                'get_max_temp\n'
+            )
+            self.assertEqual(self.run_bash(script), "77")
+
+    def dmi(self, directory, product_name):
+        path = Path(directory, "dmi")
+        path.mkdir()
+        (path / "product_name").write_text(product_name + "\n")
+        return path
+
+    def test_83dg_fan_value_scales_to_rpm_hundreds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmi = self.dmi(directory, "83DG")
+            for pct, expected in ((20, 11), (30, 16), (37, 20), (38, 21), (100, 56)):
+                with self.subTest(pct=pct):
+                    script = f'DMI_ROOT="{dmi}"\nfan_value {pct}\n'
+                    self.assertEqual(self.run_bash(script), str(expected))
+
+    def test_other_models_keep_legacy_fan_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmi = self.dmi(directory, "83KY")
+            for pct, expected in ((20, 2000), (37, 3700), (100, 10000)):
+                with self.subTest(pct=pct):
+                    script = f'DMI_ROOT="{dmi}"\nfan_value {pct}\n'
+                    self.assertEqual(self.run_bash(script), str(expected))
+
+    def test_missing_dmi_keeps_legacy_fan_value(self):
+        script = 'DMI_ROOT="/nonexistent/dmi"\nfan_value 38\n'
+        self.assertEqual(self.run_bash(script), "3800")
+
+    def test_turboon_uses_model_aware_max_value(self):
+        """turboon.sh used to hardcode 10000 (0x10 0x27), which is only
+        1600 RPM on 83DG; model-aware 100% must be 56 (0x38) there."""
+        source = TURBOON.read_text()
+        self.assertIn('val=$(fan_value 100)', source)
+        self.assertIn("$b0, $b1, 0x00, 0x00", source)
+        harness = "set -u\n" + extract(source, "fan_value")
+        with tempfile.TemporaryDirectory() as directory:
+            for model, expected in (("83DG", "56"), ("83KY", "10000"), (None, "10000")):
+                with self.subTest(model=model):
+                    dmi = Path(directory, str(model))
+                    dmi.mkdir()
+                    if model is not None:
+                        (dmi / "product_name").write_text(model + "\n")
+                    path = Path(directory, "harness.sh")
+                    path.write_text(f'DMI_ROOT="{dmi}"\n{harness}\nfan_value 100\n')
+                    result = subprocess.run(["bash", str(path)], capture_output=True, text=True, check=True)
+                    self.assertEqual(result.stdout.strip(), expected)
 
 
 if __name__ == "__main__":
