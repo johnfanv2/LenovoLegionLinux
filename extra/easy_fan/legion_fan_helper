@@ -1,0 +1,108 @@
+#!/usr/bin/python3 -I
+"""Privileged helper for the "Fan Control" tab of legion_gui.
+
+Run through pkexec. It only accepts a small, validated set of actions:
+writing a fan curve of fan levels, toggling maximum fan speed, selecting a
+platform profile and toggling battery conservation.
+"""
+import glob
+import os
+import subprocess
+import sys
+import tempfile
+
+# Minimum fan level the firmware accepts for each of the 10 curve points
+POINT_MIN_LEVEL = [1, 1, 1, 1, 1, 1, 1, 1, 3, 5]
+MAX_FAN_LEVEL = 10
+LEGION_SYS_BASEPATH = "/sys/bus/platform/drivers/legion/legion"
+PROFILES = ("low-power", "balanced", "performance", "max-power")
+LEGION_CLI_PATHS = ("/usr/bin/legion_cli", "/usr/local/bin/legion_cli")
+USAGE = "usage: curve L1,...,L10 | fullspeed on|off | profile " + "|".join(PROFILES) + " | conservation on|off"
+
+
+def read_file(path):
+    with open(path, encoding="utf-8") as filepointer:
+        return filepointer.read().strip()
+
+
+def write_file(path, value):
+    with open(path, "w", encoding="utf-8") as filepointer:
+        filepointer.write(str(value))
+
+
+def profile_path():
+    """Prefer the gamezone platform-profile device; the legacy ACPI file refuses 'custom' on some models."""
+    for device in glob.glob("/sys/class/platform-profile/*"):
+        if read_file(os.path.join(device, "name")) == "lenovo-wmi-gamezone":
+            return os.path.join(device, "profile")
+    return "/sys/firmware/acpi/platform_profile"
+
+
+def set_profile(profile):
+    path = profile_path()
+    if read_file(path) != profile:
+        write_file(path, profile)
+
+
+def rpm_table(fan):
+    return [int(rpm) for rpm in read_file(os.path.join(LEGION_SYS_BASEPATH, f"fan{fan}_level_rpm_table")).split()]
+
+
+def legion_cli():
+    for path in LEGION_CLI_PATHS:
+        if os.path.exists(path):
+            return path
+    sys.exit("legion_cli not found")
+
+
+def write_curve(levels):
+    if len(levels) != len(POINT_MIN_LEVEL) or any(
+        not POINT_MIN_LEVEL[i] <= level <= MAX_FAN_LEVEL for i, level in enumerate(levels)
+    ):
+        sys.exit("invalid fan curve")
+    table1, table2 = rpm_table(1), rpm_table(2)
+    write_file(os.path.join(LEGION_SYS_BASEPATH, "fan_fullspeed"), 0)
+    # The firmware only follows a user fan curve in custom mode
+    set_profile("custom")
+    entries = "".join(
+        f"- fan1_speed: {table1[level - 1]}\n  fan2_speed: {table2[level - 1]}\n"
+        "  cpu_lower_temp: 0\n  cpu_upper_temp: 0\n  gpu_lower_temp: 0\n  gpu_upper_temp: 0\n"
+        "  ic_lower_temp: 0\n  ic_upper_temp: 0\n  acceleration: 0\n  deceleration: 0\n"
+        for level in levels
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", dir="/run", delete=False) as filepointer:
+        filepointer.write("name: easy-fan\nentries:\n" + entries)
+        name = filepointer.name
+    try:
+        result = subprocess.run(
+            [legion_cli(), "fancurve-write-file-to-hw", name], capture_output=True, text=True, check=False
+        )
+        if result.returncode != 0:
+            sys.exit(result.stderr[-500:])
+    finally:
+        os.unlink(name)
+
+
+def main(args):
+    if len(args) != 2:
+        sys.exit(USAGE)
+    action, value = args
+    if action == "curve":
+        try:
+            levels = [int(level) for level in value.split(",")]
+        except ValueError:
+            sys.exit("invalid fan curve")
+        write_curve(levels)
+    elif action == "fullspeed" and value in ("on", "off"):
+        write_file(os.path.join(LEGION_SYS_BASEPATH, "fan_fullspeed"), 1 if value == "on" else 0)
+    elif action == "profile" and value in PROFILES:
+        write_file(os.path.join(LEGION_SYS_BASEPATH, "fan_fullspeed"), 0)
+        set_profile(value)
+    elif action == "conservation" and value in ("on", "off"):
+        write_file(os.path.join(LEGION_SYS_BASEPATH, "battery_conservation"), 1 if value == "on" else 0)
+    else:
+        sys.exit(USAGE)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
