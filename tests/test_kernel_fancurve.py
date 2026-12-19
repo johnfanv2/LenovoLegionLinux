@@ -643,6 +643,18 @@ int main(void) {
     assert(strcmp(unit, "level\n") == 0);
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
 
+    /* S9CN (Legion Y7000P IRX10 83NN, EC 0x5508, #506): the S9CN19WW DSDT has
+     * the same WMAB 5/6 level table (F9F0..F9F9 + LECR(0xD0,1,1,2), no
+     * range check, mode byte ignored), so the unit selector must resolve
+     * it to levels or a percent-unit write would reach the EC raw. */
+    priv.conf = &model_s9cn;
+    assert(priv.conf->access_method_fancurve == ACCESS_METHOD_WMI3);
+    assert(priv.conf->wmi_fancurve_speed_only);
+    assert(!wmi_sfan_uses_thermal_mode(priv.conf));
+    fancurve_speed_unit_show(&dev, NULL, unit);
+    assert(strcmp(unit, "level\n") == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
+
     /* RYCN (Legion 5 15AKP10 83F1, EC 0x5508, #416): the RYCN28WW DSDT has
      * the same WMAB 5/6 level table (F9F0..F9F9 + LECR(0xD0,1,1,2), no
      * range check, mode byte ignored), so the unit selector must resolve

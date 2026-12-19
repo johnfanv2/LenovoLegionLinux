@@ -6657,6 +6657,7 @@ wmi_fancurve_speed_unit(const struct model_config *model)
 	       model == &model_qncn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_rxcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_s2cn	 ? FAN_SPEED_UNIT_LEVEL :
+	       model == &model_s9cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_recn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_recn_83f6 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_rycn	 ? FAN_SPEED_UNIT_LEVEL :
