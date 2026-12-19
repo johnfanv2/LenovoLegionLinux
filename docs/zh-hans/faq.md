@@ -130,7 +130,7 @@ GNOME 的图形小程序会用 `power-profiles-daemon` 以软件方式切换电�
 
 如果 KDE 在 `/sys/firmware/acpi/platform_profile_choices` 中只显示 `balanced` 和 `performance`，但 Legion 设备（例如 `/sys/devices/pci0000:00/0000:00:1f.0/PNP0C09:00/platform-profile/platform-profile-1/choices`）包含 `low-power`，请对照 `/sys/class/platform-profile/` 下每个设备的 `choices` 文件。如果有多个提供者同时处于活动状态（例如 `legion_laptop` 之外还有 `lenovo_wmi_gamezone`），全局可选模式会取所有提供者的交集，任一提供者不支持的模式都会消失。
 
-可以同时保留两个驱动、各司其职。在启用了 `CONFIG_LENOVO_WMI_GAMEZONE` / `CONFIG_LENOVO_WMI_EVENTS` 的 Linux 6.17+ 内核上，`legion_laptop` 现已自动完成共存：模块内置 `softdep` 确保主线驱动优先加载，默认将 GameZone WMI 方法块与风扇事件块让给 `lenovo-wmi-gamezone` / `lenovo-wmi-events`，并在 WMI GameZone 机型上自动跳过重复注册 `platform-profile`（同时保留风扇曲线与风扇全速等主线尚未提供的能力）。Python 工具（`legion_gui`、`legion_cli`）和 `legiond` 也会自动优先使用 `/sys/class/platform-profile/` 下的 `lenovo-wmi-gamezone` 与 `/sys/class/firmware-attributes/` 下的 `lenovo-wmi-other`；完整三层架构与主线上游补丁规划见 [UPSTREAMING.md](UPSTREAMING.md)。
+可以同时保留两个驱动、各司其职。在启用了 `CONFIG_LENOVO_WMI_GAMEZONE` / `CONFIG_LENOVO_WMI_EVENTS` 的 Linux 6.17+ 内核上，`legion_laptop` 现已自动完成共存：模块内置 `softdep` 确保主线驱动优先加载，默认将 GameZone WMI 方法块与风扇事件块让给 `lenovo-wmi-gamezone` / `lenovo-wmi-events`，并在 WMI GameZone 机型上自动跳过重复注册 `platform-profile`（同时保留风扇曲线与风扇全速等主线尚未提供的能力）。Python 工具（`legion_gui`、`legion_cli`）和 `legiond` 也会自动优先使用 `/sys/class/platform-profile/` 下的 `lenovo-wmi-gamezone` 与 `/sys/class/firmware-attributes/` 下的 `lenovo-wmi-other`；完整三层架构与主线上游进展见 [UPSTREAMING.md](UPSTREAMING.md)。
 
 如果使用旧版本驱动或希望手动指定，仍可将
 
