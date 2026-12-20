@@ -95,6 +95,49 @@ int main(void)
 """
 
 
+NOTIFY_HARNESS_C = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + (c))
+#define LINUX_VERSION_CODE KERNEL_VERSION(6, 14, 0)
+#define pr_info(...) do { } while (0)
+
+struct device {
+	int unused;
+};
+
+static bool enable_platformprofile = true;
+static int notified;
+
+static void platform_profile_notify(struct device *dev)
+{
+	assert(dev != NULL);
+	notified++;
+}
+
+__FUNCTIONS__
+
+int main(void)
+{
+	struct device dev = { 0 };
+
+	legion_platform_profile_notify(NULL);
+	assert(notified == 0);
+
+	legion_platform_profile_notify(&dev);
+	assert(notified == 1);
+
+	enable_platformprofile = false;
+	legion_platform_profile_notify(&dev);
+	assert(notified == 1);
+
+	return 0;
+}
+"""
+
+
 class KernelMainlineCoexistenceTest(unittest.TestCase):
     def test_coexistence_decision_helpers(self):
         source = SOURCE.read_text(encoding="utf-8")
@@ -110,6 +153,31 @@ class KernelMainlineCoexistenceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "harness.c"
             binary = Path(tmp) / "harness"
+            src.write_text(code, encoding="utf-8")
+            subprocess.run(
+                ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(binary)],
+                check=True,
+            )
+            subprocess.run([str(binary)], check=True)
+
+    def test_platform_profile_notify_skips_missing_device(self):
+        """When registration yields to mainline, priv->ppdev stays NULL.
+
+        powermode_store() still calls legion_platform_profile_notify() with it,
+        which must not reach platform_profile_notify(NULL) (kernel oops seen on
+        LOQ 15IAX9E with mainline lenovo-wmi-gamezone).
+        """
+        source = SOURCE.read_text(encoding="utf-8")
+        # The signature sits inside #if/#else, so take the body and attach the
+        # >= 6.14 signature (the only variant that receives a device).
+        marker = "static void legion_platform_profile_notify(void)\n#endif\n{"
+        body_start = source.index(marker) + len(marker) - 1
+        body_end = source.index("\n}", body_start) + len("\n}")
+        function = "static void legion_platform_profile_notify(struct device *dev)\n" + source[body_start:body_end]
+        code = NOTIFY_HARNESS_C.replace("__FUNCTIONS__", function)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "notify_harness.c"
+            binary = Path(tmp) / "notify_harness"
             src.write_text(code, encoding="utf-8")
             subprocess.run(
                 ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(binary)],
