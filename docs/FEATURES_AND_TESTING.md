@@ -913,6 +913,56 @@ or IC temperature; fan 2 should spin up under load),
 `cat /sys/kernel/debug/legion/fancurve` as root (`u` = 5), and the two
 `fan*_level_rpm_table` attributes.
 
+## Legion 7 16AGP11 (83Q8, TPCN)
+
+Legion 7a 16" Gen 11. BIOS TPCN29WW, EC 0x5508 (fw 2b0), AMD + NVIDIA
+RTX 50. DMI entry `TPCN` is qualified on product name `83Q8`; config
+`model_tpcn` in `kernel_module/legion-laptop.c` (the header comment
+cites the DSDT lines from `TPCN29WW`).
+
+Same WMI-only firmware layout as the Q7CN/SMCN/UACN models:
+
+- Power mode via GameZone `WMAA` 0x2C/0x2D/0x37 (quiet, balanced,
+  performance, custom 0xFF, extreme 0xE0; no `0x0D` fan unlock).
+  `leave_gamezone_wmi_unbound` leaves the GameZone block to mainline
+  `lenovo_wmi_gamezone` so `platform-profile-1` and `lenovo-wmi-other`
+  firmware-attributes coexist cleanly.
+- Fan table via Fan Method `WMAB` 5/6 with direct `F9F0..F9F9` +
+  `LECR(0xD0,1,1,2)` semantics (ignores `FSTM`/`FSID`, static 1..10
+  placeholder in extreme mode `ODV1 == 4`). `FAN_SPEED_UNIT_LEVEL`,
+  one table for both fans, speed-only (`wmi_fancurve_speed_only`).
+- `LENOVO_FAN_TABLE_DATA` (`WQA3`, 15 rows) provides 2-fan ladders
+  (1700..5500 RPM): fan 1 on sensors 0x01/0x04 (`1700 2000 2100 2300
+  2500 3000 3400 3800 4400 5500`), fan 2 on sensor 0x05 when `GDMF != 0`
+  (or 0x01 when `GDMF == 0`, `1700 1900 2000 2200 2500 2900 3500 3800
+  4300 5500`).
+- Other Method `WMAE` & `capdata00` (`WQA9`): fan RPM `0x04030001/2`
+  (cap 0x7), fan 4 `0x04030004` has cap 0 (2 fans only); full speed
+  `0x04020000` -> EC `FNST` (cap 0x7, gated behind custom power mode);
+  CPU/GPU temps `0x05040000`/`0x05050000` (`CPUT`/`GPUT`, cap 0x3 on
+  dGPU SKUs); `0x05010000` is `CPUS` (socket temp) so `skip_ic_temp`.
+  Raw EC `fan1_target` read a bogus `9600` while fans were stopped at
+  0 RPM, so `skip_fan_target` hides `fan*_target`.
+- Instant boot AC/USB-PD (`0x03010001/2`, cap 0x7, `SWMI 0x0D010200`)
+  are exposed (`has_instant_boot`). Flip-to-start uses `SWMI 0x0D010201`
+  rather than `FBSWIF`, so `has_flip_to_start` stays unset.
+- `skip_oc_controls` hides LLL power/OC attributes in favour of
+  mainline `lenovo-wmi-other`. Rapid charge and battery conservation use
+  `\_SB.PCI0.LPC0.EC0.VPC0.GBMD`/`SBMC` (`BTSM` 0x20, `QCHO` 0x04).
+- Keyboard RGB is a USB-HID ITE 8258 24-zone controller (`048d:c176`),
+  not driven by WMI, so `access_method_keyboard = ACCESS_METHOD_NO_ACCESS`
+  with `skip_ylogo_light` and `skip_ioport_light`.
+- EC RAM window (`ERAX @0xFEEC2400`, len 0xFF; `F9FT`/`ECB2` at
+  +0x100/+0x200) is used only for the read-only `ecmemoryram` debugfs
+  dump; `minifancurve` and `lockfancontroller` are hidden.
+
+Validation status: verified on Linux (Fedora 45, kernel 7.3.9,
+`TPCN29WW`, EC `0x5508` fw `2b0`): `legion_laptop` probes via `TPCN`,
+`sensors` matches `k10temp` and `lenovo_wmi_other`, `fancurve_speed_unit`
+reports `level` with `1700..5500` RPM ladders and factory table
+`1..8,8,8`, and power modes, battery conservation/rapid charge, and fans
+work cleanly alongside `lenovo_wmi_gamezone` and `lenovo-wmi-other`.
+
 ## Legion 5 15IRX10 (83LY, QNCN)
 
 BIOS QNCN38WW, EC 0x5508 (fw 2b0), Intel i7-13650HX + RTX 5070 Laptop
