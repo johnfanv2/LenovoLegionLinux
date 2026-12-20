@@ -1286,6 +1286,67 @@ one small conservative change, compare the level/RPM readback and `sensors`,
 and restore the backup. Do not write while in extreme mode or change power mode
 partway through Apply to HW.
 
+## Legion 5 15IPH11 (83RW, T4CN)
+
+BIOS T4CN47WW, EC chip 0x5509 (fw 1b4). The DMI entry `T4CN` is qualified on
+product name `83RW`; the config is `model_t4cn` in
+`kernel_module/legion-laptop.c`. The DSDT DefinitionBlock is
+`DefinitionBlock ("", "DSDT", 2, "LENOVO", "CB-01   ", 0x00000001)` and the
+raw table SHA-256 is
+`4005da4f38fbefaa376de41d36b61ad44100d8a084ae88df137e3de5ae09644a`.
+
+Same `\_SB.GZFD` fan firmware family as the 83Q7 (T2CN) above, with these
+differences and confirmations:
+
+- `WMAB` implements only 5/6 (`GFAN`/`SFAN`): ten shared fan **levels** 1..10
+  in EC `F101..F10A`, one table for both fans. Custom-curve writes and RPM
+  calibration use the live thermal mode (`GetThermalMode` 0x37 / `GZ44`), and
+  `SFAN` writes `CRP`/`GRP`/`ERP = FNT[level + 2] / 100`. `GZ44 == 7`
+  (extreme) silently drops writes, so writes/default resets are refused in
+  that mode or when the live mode cannot be read. Independent fan2,
+  temperature and accel/decel curve fields are not exposed; their debugfs
+  zeros are placeholders, not live EC threshold readings.
+- Default resets intentionally differ from custom-curve writes:
+  `fancurve_defaults_powermode` uses the **requested** mode so that, while in
+  Custom mode, the user can reset to another mode's defaults. The live mode is
+  still read for the extreme-mode and read-error checks.
+- On T4CN, default resets reproduce the firmware's `INIF(mode)` manufacturer
+  defaults, capped at `SOU3` of the requested FNT0 row: quiet 5, balanced 7,
+  performance 9, custom/extreme 10. These are default-generation caps, not
+  EC-enforced maxima: levels 1..10 remain valid FNS indices, while `SFAN`
+  does not range-check higher indices. This cap is T4CN-specific; other
+  models retain their previous default-reset behavior.
+- Fan RPM comes from Other Method `WMAE` feature IDs `0x04030001`/`0x04030002`,
+  which return EC `FA1S`/`FA2S` directly. A zero reading at idle is real:
+  under load the 83RW reported 1500 / 1800 RPM in `sensors`, and the firmware
+  ladder (`FNT0`, 1300...4600 / 4800 RPM) matches `fan1_max`/`fan2_max`.
+- `VPC0` (`_STA`/`_CFG`, `GBMD`/`SBMC`) is at `\_SB.PC00.LPCB.EC0.VPC0`,
+  unlike the 83Q7's `\_SB.PCI0.LPC0.EC0.VPC0`; `model_t4cn` carries the Intel
+  paths so `_CFG` resolves instead of returning `AE_NOT_FOUND` (-5).
+- Minifancurve and controller-lock EC registers are unmapped and keyboard
+  backlight is firmware-only (Fn+Space), so those controls are hidden like on
+  the 83Q7. `WMAE` feature `0x05010000` (IC temperature) returns a constant
+  zero in the DSDT (DEV 5/FEA 1), so hwmon `temp3` is hidden rather than
+  reporting a fake `0 °C`.
+
+Validation status: WMI3 CPU/GPU temperatures, fan RPM, WMI power-mode,
+rapid-charge and fan-full-speed **reads** are confirmed on the 83RW with BIOS
+T4CN47WW. A custom fan curve written through the Python GUI in Custom mode has
+been reported to work. Custom and default-table writes are enabled without a
+T4CN-specific default-write gate; controlled testing and restoring the
+original curve are still recommended. Fan-full-speed, rapid-charge, legacy powermode, battery conservation,
+and G-Sync/hybrid controls retain their normal read/write modes; no blanket
+read-only policy is applied. Battery conservation toggling and hybrid state
+reading have been observed working. Legacy OC/power-limit controls remain
+hidden until validated. Mainline `lenovo-wmi-gamezone` and `lenovo-wmi-other`
+interfaces remain available for platform profiles and power limits.
+
+For a controlled curve test on AC, select Custom mode, save the current curve,
+apply one small conservative level change, compare the level/RPM readback and
+`sensors`, then restore the backup. Do not write in Extreme mode or change
+power mode partway through Apply to HW. Default-reset testing starts in Custom
+mode and explicitly selects the requested default mode.
+
 ## LOQ 15AHP10 (83JG, R8CN)
 
 BIOS R8CN23WW ([#384](https://github.com/johnfanv2/LenovoLegionLinux/issues/384))
