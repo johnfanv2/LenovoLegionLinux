@@ -10970,6 +10970,9 @@ static void legion_platform_profile_notify(void)
 	}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
+	/* No profile device when registration is yielded to mainline. */
+	if (!dev)
+		return;
 	platform_profile_notify(dev);
 #else
 	platform_profile_notify();
