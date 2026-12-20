@@ -3879,6 +3879,79 @@ static const struct model_config model_uacn = {
 	.has_fn_lock = false,
 };
 
+// Legion 7 16AGP11 / Legion 7a 16" Gen 11 (83Q8) - 2026, AMD + RTX 50.
+// BIOS: TPCN29WW, EC 0x5508 (fw 2b0; validated on hardware, WMA* methods
+// live in \_SB.GZFD):
+// - Fan Method WMAB (L21360) implements only Fan_Get_Table(5)/
+//   Fan_Set_Table(6): ten shared fan LEVELS 1..10 in EC F9F0..F9F9,
+//   committed via LECR(0xD0, 1, 1, 2) (ignores FSTM/FSID, static 1..10
+//   placeholder when ODV1 == 4 extreme mode). Identical semantics to
+//   model_q7cn/model_smcn/model_uacn -> FAN_SPEED_UNIT_LEVEL,
+//   wmi_fancurve_speed_only, skip_fan_maxspeed.
+// - LENOVO_FAN_TABLE_DATA (WQA3, L13993, 15 rows) exposes 2 fans:
+//   fan 1 (sensors 0x01/0x04) 1700..5500 RPM and fan 2 (sensor 0x05 when
+//   GDMF != 0, 0x01 when GDMF == 0) 1700..5500 RPM -> has_fancurve_defaults.
+// - Other Method WMAE (L21496) & capdata00 (WQA9, L17774): fan RPM
+//   0x04030001/2 (FANS/FA2S * 100, cap 0x7); 0x04030004 (FASF) has cap 0
+//   (2 fans only). Full speed 0x04020000 -> EC FNST (cap 0x7, gated
+//   behind custom mode). CPU/GPU temps 0x05040000/0x05050000 (CPUT/GPUT,
+//   cap 0x3 on dGPU SKUs); 0x05010000 is CPUS (socket temp) -> skip_ic_temp.
+//   Instant boot 0x03010001/2 (EACS/ETCS, cap 0x7, SWMI 0x0D010200) ->
+//   has_instant_boot. Flip-to-start uses SWMI 0x0D010201 rather than
+//   FBSWIF EFI var, so leave has_flip_to_start unset like model_uacn.
+// - Raw EC fan target reads bogus data (fan1_target read 9600 while fans
+//   were stopped at 0 RPM) -> skip_fan_target.
+// - GameZone WMAA (L20666): 0x2C/0x2D/0x37 with quiet/balanced/performance,
+//   custom (0xFF) and extreme (0xE0); no 0x0D fan unlock.
+// - WMAC (L21437) only handles AMD 0x0E/0x0F; leave power/temp limits to
+//   mainline lenovo-wmi-other (skip_oc_controls + leave_gamezone_wmi_unbound).
+// - Keyboard is USB-HID ITE 048d:c176 (24-zone RGB) -> keyboard NO_ACCESS;
+//   skip_ylogo_light and skip_ioport_light conservatively.
+// - EC0 at \_SB.PCI0.LPC0.EC0 (L6830), ERAX/F9FT/ECB2 @0xFEEC2400..+0x300
+//   (L7122/L6995/L6879), VPC0 at \_SB.PCI0.LPC0.EC0.VPC0 (L9327) with
+//   GBMD/SBMC (BTSM 0x20, QCHO 0x04).
+// - Hardware validated on TPCN29WW: power modes, battery conservation/
+//   rapid charge, CPU/GPU temps, fan RPM and custom fan curve all work.
+static const struct model_config model_tpcn = {
+	.registers = &ec_register_offsets_v0,
+	.check_embedded_controller_id = true,
+	.embedded_controller_id = 0x5508,
+	.memoryio_physical_ec_start = 0xC400,
+	.memoryio_size = 0x300,
+	.has_minifancurve = false,
+	.has_custom_powermode = true,
+	.has_extreme_powermode = true,
+	.access_method_powermode = ACCESS_METHOD_WMI,
+	.access_method_keyboard = ACCESS_METHOD_NO_ACCESS,
+	.access_method_temperature = ACCESS_METHOD_WMI3,
+	.access_method_fanspeed = ACCESS_METHOD_WMI3,
+	.access_method_fancurve = ACCESS_METHOD_WMI3,
+	.access_method_fanfullspeed = ACCESS_METHOD_WMI3,
+	.fanfullspeed_requires_custom_powermode = true,
+	.skip_ic_temp = true,
+	.skip_oc_controls = true,
+	.skip_lockfancontroller = true,
+	.skip_fan_maxspeed = true,
+	.skip_ylogo_light = true,
+	.skip_ioport_light = true,
+	.skip_fan_target = true,
+	.leave_gamezone_wmi_unbound = true,
+	.acpi_check_dev = false,
+	.ramio_physical_start = 0xFEEC2400,
+	.ramio_size = 0x300,
+	.acpi_paths = { [ACPI_PATH_STA] = "\\_SB.PCI0.LPC0.EC0.VPC0._STA",
+			[ACPI_PATH_CFG] = "\\_SB.PCI0.LPC0.EC0.VPC0._CFG",
+			[ACPI_PATH_READ_RAPIDCHARGE] =
+				"\\_SB.PCI0.LPC0.EC0.VPC0.GBMD",
+			[ACPI_PATH_WRITE_RAPIDCHARGE] =
+				"\\_SB.PCI0.LPC0.EC0.VPC0.SBMC" },
+	.has_fancurve_defaults = true,
+	.wmi_fancurve_speed_only = true,
+	.has_fan_unlock = false,
+	.has_fn_lock = false,
+	.has_instant_boot = true,
+};
+
 static const struct dmi_system_id denylist[] = { {} };
 
 static const struct dmi_system_id optimistic_allowlist[] = {
@@ -4671,6 +4744,17 @@ static const struct dmi_system_id optimistic_allowlist[] = {
 			DMI_MATCH(DMI_BIOS_VERSION, "UACN"),
 		},
 		.driver_data = (void *)&model_uacn
+	},
+	{
+		// Legion 7 16AGP11 / Legion 7a 16" Gen 11 (83Q8), BIOS TPCN;
+		// product-qualified in case TPCN is shared by other chassis.
+		.ident = "TPCN",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "83Q8"),
+			DMI_MATCH(DMI_BIOS_VERSION, "TPCN"),
+		},
+		.driver_data = (void *)&model_tpcn
 	},
 	{
 		// e.g. Legion 5 16IRX9 / Legion Y7000P IRX9 (83DG)
@@ -6803,6 +6887,7 @@ wmi_fancurve_speed_unit(const struct model_config *model)
 	       model == &model_macn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_smcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_uacn	 ? FAN_SPEED_UNIT_LEVEL :
+	       model == &model_tpcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m2cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_lpcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_lpcn_82ws ? FAN_SPEED_UNIT_LEVEL :

@@ -587,6 +587,41 @@ int main(void) {
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_fullspeed.attr, 0));
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_powermode.attr, 0));
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_rapidcharge.attr, 0));
+
+    /* TPCN (Legion 7 16AGP11 83Q8, EC 0x5508, BIOS TPCN29WW): same WMAB
+     * 5/6 level table (F9F0..F9F9 + LECR(0xD0,1,1,2)) as SMCN/UACN, with
+     * discrete GPU temperature enabled, instant boot enabled, bogus raw
+     * EC fan1_target hidden, and GameZone left to lenovo_wmi_gamezone. */
+    priv.conf = &model_tpcn;
+    assert(priv.conf->check_embedded_controller_id && priv.conf->embedded_controller_id == 0x5508);
+    assert(priv.conf->access_method_fancurve == ACCESS_METHOD_WMI3);
+    assert(priv.conf->access_method_fanfullspeed == ACCESS_METHOD_WMI3);
+    assert(priv.conf->fanfullspeed_requires_custom_powermode);
+    assert(priv.conf->wmi_fancurve_speed_only);
+    assert(priv.conf->skip_fan_target);
+    assert(priv.conf->leave_gamezone_wmi_unbound);
+    assert(!wmi_sfan_uses_thermal_mode(priv.conf));
+    assert(!minifancurve_supported(priv.conf) && !lockfancontroller_supported(priv.conf));
+    fancurve_speed_unit_show(&dev, NULL, unit);
+    assert(strcmp(unit, "level\n") == 0);
+    assert(fancurve_write_allowed(priv.conf) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan2_level_rpm_table.attr, 0));
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_temp2_input.dev_attr.attr, 0));
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_temp3_input.dev_attr.attr, 0) == 0);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan1_input.dev_attr.attr, 0));
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan2_input.dev_attr.attr, 0));
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan3_input.dev_attr.attr, 0) == 0);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan1_target.dev_attr.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_cpu_temperature_limit.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_cpu_longterm_powerlimit.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_instant_boot_ac.attr, 0));
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_flip_to_start.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_maxspeed.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_fullspeed.attr, 0));
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_powermode.attr, 0));
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_rapidcharge.attr, 0));
+
     /* Only UACN hides the GPU temperature. */
     priv.conf = &model_smcn;
     assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_temp2_input.dev_attr.attr, 0));
