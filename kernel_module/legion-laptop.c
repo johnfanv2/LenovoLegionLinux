@@ -2329,6 +2329,49 @@ static const struct model_config model_t2cn = {
 	.has_fancurve_defaults = true
 };
 
+// Legion 5 15IPH11 (83RW, BIOS T4CN47WW, EC 0x5509): same GZFD fan
+// firmware as the 83Q7 (T2CN, issue #504) - WMAB 5/6 -> GFAN/SFAN with ten
+// shared levels and live-mode FNT ladders for custom writes, WMAE fan RPM
+// from FA1S/FA2S. WMAB has no max-speed methods 3/4 and no validated
+// target-read registers, so hide those attributes. The DSDT puts VPC0 at
+// \_SB.PC00.LPCB.EC0, not the PCI0.LPC0 path used by model_t2cn, so give it
+// its own ACPI paths. Keyboard backlight and minifancurve/controller-lock are
+// unavailable on this firmware as well. WMAE DEV 5/FEA 1 (feature 0x05010000)
+// returns a constant Zero in the DSDT, so the IC temperature sensor is not
+// implemented: hide hwmon temp3. Custom and default-table writes are enabled.
+static const struct model_config model_t4cn = {
+	.registers = &ec_register_offsets_loq_v1,
+	.check_embedded_controller_id = true,
+	.embedded_controller_id = 0x5509,
+	.memoryio_physical_ec_start = 0xC400,
+	.memoryio_size = 0x300,
+	.has_minifancurve = false,
+	.has_custom_powermode = true,
+	.has_extreme_powermode = true,
+	.skip_ic_temp = true,
+	.access_method_powermode = ACCESS_METHOD_WMI,
+	.access_method_keyboard = ACCESS_METHOD_NO_ACCESS,
+	.access_method_fanspeed = ACCESS_METHOD_WMI3,
+	.access_method_temperature = ACCESS_METHOD_WMI3,
+	.access_method_fancurve = ACCESS_METHOD_WMI3,
+	.access_method_fanfullspeed = ACCESS_METHOD_WMI3,
+	.acpi_check_dev = false,
+	.ramio_physical_start = 0xFE0B0F00,
+	.ramio_size = 0x600,
+	.skip_ylogo_light = true,
+	.skip_ioport_light = true,
+	.acpi_paths = { [ACPI_PATH_STA] = "\\_SB.PC00.LPCB.EC0.VPC0._STA",
+			[ACPI_PATH_CFG] = "\\_SB.PC00.LPCB.EC0.VPC0._CFG",
+			[ACPI_PATH_READ_RAPIDCHARGE] =
+				"\\_SB.PC00.LPCB.EC0.VPC0.GBMD",
+			[ACPI_PATH_WRITE_RAPIDCHARGE] =
+				"\\_SB.PC00.LPCB.EC0.VPC0.SBMC" },
+	.skip_oc_controls = true,
+	.skip_fan_target = true,
+	.skip_fan_maxspeed = true,
+	.has_fancurve_defaults = true
+};
+
 // Legion Pro 5 16AFR10 (83F2, AMD Ryzen 9 9955HX + RTX 5070), BIOS RECN,
 // EC chip 0x5508 (issue #527) - same EC generation as model_secn/model_s2cn.
 // EC fan curve reads return size 0 / all zeros on this EC generation while
@@ -4287,6 +4330,18 @@ static const struct dmi_system_id optimistic_allowlist[] = {
 			DMI_MATCH(DMI_BIOS_VERSION, "T3CN"),
 		},
 		.driver_data = (void *)&model_t2cn
+	},
+	{
+		// Legion 5 15IPH11 (83RW, BIOS T4CN47WW, EC 0x5509): same
+		// WMI3 shared-level fan table and WMI sensors as the 83Q7
+		// (T2CN, issue #504), but VPC0 lives at PC00.LPCB.EC0.
+		.ident = "T4CN",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "83RW"),
+			DMI_MATCH(DMI_BIOS_VERSION, "T4CN"),
+		},
+		.driver_data = (void *)&model_t4cn
 	},
 	{
 		// e.g. Legion 5 15IRX10 (83LY)
@@ -6673,6 +6728,7 @@ wmi_fancurve_speed_unit(const struct model_config *model)
 	       model == &model_r8cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_sucn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_t2cn	 ? FAN_SPEED_UNIT_LEVEL :
+	       model == &model_t4cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_nscn_83fd ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m3cn_8227 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_lycn_82xt ? FAN_SPEED_UNIT_LEVEL :
@@ -6989,8 +7045,8 @@ static int wmi_fancurve_mode(struct legion_private *priv);
  */
 static bool wmi_sfan_uses_thermal_mode(const struct model_config *conf)
 {
-	return conf == &model_t2cn || conf == &model_nscn_83fd ||
-	       conf == &model_r8cn;
+	return conf == &model_t2cn || conf == &model_t4cn ||
+	       conf == &model_nscn_83fd || conf == &model_r8cn;
 }
 
 /*
@@ -7060,6 +7116,31 @@ enum legion_wmi_powermode {
 	LEGION_WMI_POWERMODE_CUSTOM = 255,
 	LEGION_WMI_POWERMODE_MAX_POWER = 224
 };
+
+/*
+ * Reproduce the T4CN INIF manufacturer default curve. Its DSDT caps the
+ * generated levels at SOU3 of the requested mode's FNT0 row: quiet 5,
+ * balanced 7, performance 9 and custom/extreme 10. These are default-
+ * generation caps, not EC-enforced maxima: levels 1..10 remain valid FNS
+ * indices, while SFAN does not range-check higher indices. Default resets
+ * use the requested mode; custom-curve writes use the live mode separately.
+ */
+static u8 wmi_fancurve_default_cap(int powermode)
+{
+	switch (powermode) {
+	case LEGION_WMI_POWERMODE_LOW_POWER:
+		return 5;
+	case LEGION_WMI_POWERMODE_BALANCED:
+		return 7;
+	case LEGION_WMI_POWERMODE_PERFORMANCE:
+		return 9;
+	case LEGION_WMI_POWERMODE_CUSTOM:
+	case LEGION_WMI_POWERMODE_MAX_POWER:
+		return 10;
+	default:
+		return 10;
+	}
+}
 
 static ssize_t read_powermode(struct legion_private *priv, int *powermode);
 
@@ -7198,6 +7279,8 @@ static ssize_t wmi_write_fancurve_defaults(struct legion_private *priv,
 					   int value)
 {
 	int err = -1;
+	u8 cap;
+	size_t point;
 	struct {
 		u8 F000; /* Thermal Mode/Powermode */
 		u8 notused0[5]; /* F001 - F002 */
@@ -7230,17 +7313,20 @@ static ssize_t wmi_write_fancurve_defaults(struct legion_private *priv,
 
 		return jycn_write_fancurve_levels(&priv->ecram, err, defaults);
 	}
+	{
+		u16 *const fan_speeds[] = { &fan_table.F003, &fan_table.F004,
+					    &fan_table.F005, &fan_table.F006,
+					    &fan_table.F007, &fan_table.F008,
+					    &fan_table.F009, &fan_table.F00A,
+					    &fan_table.F00B, &fan_table.F00C };
+
+		cap = priv->conf == &model_t4cn ?
+			      wmi_fancurve_default_cap(value) :
+			      MAX_FAN_LEVEL;
+		for (point = 0; point < ARRAY_SIZE(fan_speeds); point++)
+			*fan_speeds[point] = min_t(u16, point + 1, cap);
+	}
 	fan_table.F000 = value;
-	fan_table.F003 = 0x01;
-	fan_table.F004 = 0x02;
-	fan_table.F005 = 0x03;
-	fan_table.F006 = 0x04;
-	fan_table.F007 = 0x05;
-	fan_table.F008 = 0x06;
-	fan_table.F009 = 0x07;
-	fan_table.F00A = 0x08;
-	fan_table.F00B = 0x09;
-	fan_table.F00C = 0x0A;
 
 	err = wmi_exec_arg(WMI_GUID_LENOVO_FAN_METHOD, 0,
 			   WMI_METHOD_ID_FAN_SET_TABLE, (u8 *)&fan_table,

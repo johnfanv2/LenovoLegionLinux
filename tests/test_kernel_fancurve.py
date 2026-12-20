@@ -48,6 +48,8 @@ typedef unsigned short umode_t;
 #define dev_info(...) ((void)0)
 #define sysfs_emit sprintf
 #define min(a, b) ((a) < (b) ? (a) : (b))
+#define min_t(type, a, b) ((type)min((type)(a), (type)(b)))
+#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define clamp_t(type, value, low, high) ((type)((value) < (low) ? (low) : ((value) > (high) ? (high) : (value))))
 #define __packed __attribute__((packed))
 #define U8_MAX UINT8_MAX
@@ -202,6 +204,7 @@ static void ecram_write(struct ecram *ram, u16 offset, u8 value) {
             "fantable_row_to_ladder",
             "fancurve_level_table_sanitize",
             "wmi_sfan_uses_thermal_mode",
+            "wmi_fancurve_default_cap",
             "wmi_read_powermode",
             "read_fan_control_mode",
             "wmi_fancurve_mode",
@@ -235,8 +238,17 @@ static void ecram_write(struct ecram *ram, u16 offset, u8 value) {
         declared = {f"sensor_dev_attr_{name}" for name, _, _ in point_attrs}
         for name in sorted(set(re.findall(r"\bsensor_dev_attr_\w+", functions)) - declared):
             code.append(f"static struct sensor_device_attribute_2 {name} = {{{{{{0644}}, NULL}}, 0, 0}};")
-        for name in sorted(set(re.findall(r"\bdev_attr_\w+", functions))):
-            code.append(f"static struct device_attribute {name} = {{{{0644}}, NULL}};")
+        extra_attr_modes = {
+            "dev_attr_winkey": "0644",
+            "dev_attr_touchpad": "0644",
+            "dev_attr_gsync": "0644",
+            "dev_attr_igpumode": "0644",
+            "dev_attr_notify_dgpu": "0200",
+        }
+        attr_names = set(re.findall(r"\bdev_attr_\w+", functions)) | set(extra_attr_modes)
+        for name in sorted(attr_names):
+            mode = extra_attr_modes.get(name, "0644")
+            code.append("static struct device_attribute " + name + " = {{" + mode + "}, NULL};")
         code.append(functions)
         code.append("static struct sensor_device_attribute_2 *points[] = {")
         code.extend(f"&sensor_dev_attr_{name}," for name, _, _ in point_attrs)
@@ -343,6 +355,86 @@ int main(void) {
     fancurve_speed_unit_show(&dev, NULL, unit);
     assert(strcmp(unit, "level\n") == 0);
     assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
+    /* T4CN (83RW): shared levels and live-mode custom writes, but no
+     * max-speed methods 3/4 or mapped target registers. Custom and default
+     * writes are enabled without a T4CN-specific default-write gate. Legacy
+     * battery and hybrid controls remain visible. Default resets
+     * intentionally use the requested mode, and their new cap is
+     * T4CN-specific. */
+    priv.conf = &model_t4cn;
+    assert(priv.conf->embedded_controller_id == 0x5509);
+    assert(priv.conf->access_method_fancurve == ACCESS_METHOD_WMI3);
+    assert(priv.conf->access_method_fanspeed == ACCESS_METHOD_WMI3);
+    assert(priv.conf->access_method_temperature == ACCESS_METHOD_WMI3);
+    assert(priv.conf->skip_fan_target && priv.conf->skip_fan_maxspeed);
+    assert(!priv.conf->fancurve_write_unvalidated);
+    assert(fancurve_write_allowed(priv.conf) == 0);
+    assert(wmi_sfan_uses_thermal_mode(priv.conf));
+    assert(!minifancurve_supported(priv.conf) && !lockfancontroller_supported(priv.conf));
+    assert(strcmp(priv.conf->acpi_paths[ACPI_PATH_STA], "\\_SB.PC00.LPCB.EC0.VPC0._STA") == 0);
+    assert(strcmp(priv.conf->acpi_paths[ACPI_PATH_CFG], "\\_SB.PC00.LPCB.EC0.VPC0._CFG") == 0);
+    assert(strcmp(priv.conf->acpi_paths[ACPI_PATH_READ_RAPIDCHARGE], "\\_SB.PC00.LPCB.EC0.VPC0.GBMD") == 0);
+    assert(strcmp(priv.conf->acpi_paths[ACPI_PATH_WRITE_RAPIDCHARGE], "\\_SB.PC00.LPCB.EC0.VPC0.SBMC") == 0);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_temp3_input.dev_attr.attr, 0) == 0);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan1_target.dev_attr.attr, 0) == 0);
+    assert(legion_hwmon_sensor_is_visible(&kobj, &sensor_dev_attr_fan2_target.dev_attr.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_maxspeed.attr, 0) == 0);
+    assert(priv.conf->skip_oc_controls);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_powermode.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_rapidcharge.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan_fullspeed.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_battery_conservation.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_winkey.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_touchpad.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_gsync.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_igpumode.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_notify_dgpu.attr, 0) == 0200);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_overdrive.attr, 0) == 0644);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_cpu_oc.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_gpu_oc.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_cpu_longterm_powerlimit.attr, 0) == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_gpu_ppab_powerlimit.attr, 0) == 0);
+    fancurve_speed_unit_show(&dev, NULL, unit);
+    assert(strcmp(unit, "level\n") == 0);
+    assert(wmi_fancurve_default_cap(LEGION_WMI_POWERMODE_LOW_POWER) == 5);
+    assert(wmi_fancurve_default_cap(LEGION_WMI_POWERMODE_BALANCED) == 7);
+    assert(wmi_fancurve_default_cap(LEGION_WMI_POWERMODE_PERFORMANCE) == 9);
+    assert(wmi_fancurve_default_cap(LEGION_WMI_POWERMODE_CUSTOM) == 10);
+    assert(wmi_fancurve_default_cap(LEGION_WMI_POWERMODE_MAX_POWER) == 10);
+    {
+        int calls = wmi_calls;
+        size_t i;
+        struct fancurve requested = { .fan_speed_unit = FAN_SPEED_UNIT_LEVEL };
+
+        for (i = 0; i < MAXFANCURVESIZE; i++)
+            requested.points[i].speed1 = i + 1;
+        power_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        thermal_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        assert(wmi_write_fancurve_custom(&priv, &requested) == 0);
+        assert(wmi_calls == calls + 1 && last_payload[0] == LEGION_WMI_POWERMODE_CUSTOM);
+        for (i = 0; i < MAXFANCURVESIZE; i++)
+            assert(last_payload[6 + 2 * i] == i + 1);
+        wmi_calls = calls;
+        memset(last_payload, 0, sizeof(last_payload));
+
+        allow_unvalidated_fancurve = false;
+        assert(wmi_write_fancurve_defaults(&priv, LEGION_WMI_POWERMODE_BALANCED) == 0);
+        assert(wmi_calls == calls + 1 && last_payload[0] == LEGION_WMI_POWERMODE_BALANCED);
+        for (i = 0; i < MAXFANCURVESIZE; i++)
+            assert(last_payload[6 + 2 * i] == (i < 7 ? i + 1 : 7));
+        wmi_calls = calls;
+        memset(last_payload, 0, sizeof(last_payload));
+
+        /* T2CN and T3CN share model_t2cn and retain their previous generic
+         * defaults rather than inheriting the T4CN-specific cap. */
+        priv.conf = &model_t2cn;
+        assert(wmi_write_fancurve_defaults(&priv, LEGION_WMI_POWERMODE_BALANCED) == 0);
+        assert(wmi_calls == calls + 1 && last_payload[0] == LEGION_WMI_POWERMODE_BALANCED);
+        for (i = 0; i < MAXFANCURVESIZE; i++)
+            assert(last_payload[6 + 2 * i] == i + 1);
+        wmi_calls = calls;
+        memset(last_payload, 0, sizeof(last_payload));
+    }
     priv.conf = &model_nscn_83fd; /* Same GFAN/SFAN level table as T2CN (#617). */
     fancurve_speed_unit_show(&dev, NULL, unit);
     assert(strcmp(unit, "level\n") == 0);
@@ -1150,6 +1242,9 @@ int main(void) {
                     # functions into userspace gcc surfaces int/size_t comparisons
                     # that are safe because the operands are validated first.
                     "-Wno-sign-compare",
+                    # kbuild accepts the aligned packed members used to fill the
+                    # fan-table payload; userspace gcc warns about the addresses.
+                    "-Wno-address-of-packed-member",
                     str(path),
                     "-o",
                     str(binary),
