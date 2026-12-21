@@ -7,7 +7,7 @@ Name:         dkms-%{srcname}
 License:      GPL-2.0
 Group:        System/Kernel
 Summary:      LenovoLegionLinux Kernel Module Package
-Version:      0.1.11
+Version:      0.2.0
 Release:      0
 Source0:      https://github.com/johnfanv2/LenovoLegionLinux/archive/refs/tags/v%{version}.tar.gz
 
@@ -39,6 +39,8 @@ dkms remove -m %{dkms_name} -v %{version} -q --all || :
 %{_usrsrc}/%{dkms_name}-%{version}
 
 %changelog
+* Mon Dec 21 2026 github-actions <actions@github.com> - 0.2.0-0
+- 0.2.0 release of LenovoLegionLinux DKMS module.
 * Fri Dec 11 2026 github-actions <actions@github.com> - 0.1.11-0
 - 0.1.11 release of LenovoLegionLinux DKMS module.
 * Thu Dec 03 2026 github-actions <actions@github.com> - 0.1.10-0
