@@ -350,6 +350,19 @@ int main(void) {
         wmi_calls = calls;
         memset(last_payload, 0, sizeof(last_payload));
     }
+    /* 82WS (Legion Pro 7 16ARX8H, LPCN47WW): a level write was validated
+     * on this hardware, so the dedicated DMI entry resolves to a config
+     * with the write gate cleared, while the generic LPCN entry keeps the
+     * gate for every other LPCN BIOS. The unit selector must still resolve
+     * both configs to levels; a percent fallback would send 0..100 raw. */
+    priv.conf = &model_lpcn_82ws;
+    assert(!priv.conf->fancurve_write_unvalidated);
+    assert(priv.conf->wmi_fancurve_speed_only);
+    fancurve_speed_unit_show(&dev, NULL, unit);
+    assert(strcmp(unit, "level\n") == 0);
+    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
+    assert(fancurve_write_allowed(&model_lpcn_82ws) == 0);
+    assert(fancurve_write_allowed(&model_lpcn) == -EPERM);
     priv.conf = &model_t2cn;
     assert(strcmp(priv.conf->acpi_paths[ACPI_PATH_CFG], "\\_SB.PCI0.LPC0.EC0.VPC0._CFG") == 0);
     fancurve_speed_unit_show(&dev, NULL, unit);

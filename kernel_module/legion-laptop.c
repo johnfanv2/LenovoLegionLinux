@@ -1651,9 +1651,65 @@ static const struct model_config model_lpcn = {
 	 * levels (FAN_SPEED_UNIT_LEVEL); in custom mode a written 1..10
 	 * table drove both fans to the level-2 ladder RPM on that unit.
 	 * Other LPCN BIOSes are untested, so writes still need
-	 * allow_unvalidated_fancurve (fancurve_write_unvalidated).
+	 * allow_unvalidated_fancurve (fancurve_write_unvalidated). The one
+	 * validated exception is 82WS (LPCN47WW), which uses the dedicated
+	 * model_lpcn_82ws below; keep the two configs in sync.
 	 */
 	.fancurve_write_unvalidated = true
+};
+
+static const struct model_config model_lpcn_82ws = {
+	.registers = &ec_register_offsets_v0,
+	.check_embedded_controller_id = true,
+	.embedded_controller_id = 0x5507,
+	.memoryio_physical_ec_start = 0xC400,
+	.memoryio_size = 0x300,
+	.has_minifancurve = false,
+	.has_custom_powermode = true,
+	.access_method_powermode = ACCESS_METHOD_WMI,
+	.access_method_keyboard = ACCESS_METHOD_WMI,
+	.access_method_fanspeed = ACCESS_METHOD_WMI3,
+	.access_method_temperature = ACCESS_METHOD_WMI3,
+	.access_method_fancurve = ACCESS_METHOD_WMI3,
+	.access_method_fanfullspeed = ACCESS_METHOD_WMI3,
+	.access_method_powerlimits = ACCESS_METHOD_WMI3,
+	/* Fan Method GZFD.WMB2 implements only ids 5/6 (fan table), so
+	 * Fan_Get/Set_MaxSpeed (ids 3/4) do not exist -> skip_fan_maxspeed.
+	 * Other Method 0x05010000 is the CPU socket temp (CPUS), not an IC
+	 * sensor, and WMI3 has no IC temp -> skip_ic_temp.
+	 */
+	.skip_fan_maxspeed = true,
+	.skip_ic_temp = true,
+	.acpi_check_dev = true,
+	.ramio_physical_start = 0xFE0B0400,
+	.ramio_size = 0x600,
+	.acpi_paths = {
+		[ACPI_PATH_STA] = "\\_SB.PCI0.LPC0.EC0.VPC0._STA",
+		[ACPI_PATH_CFG] = "\\_SB.PCI0.LPC0.EC0.VPC0._CFG",
+		[ACPI_PATH_READ_RAPIDCHARGE] = "\\_SB.PCI0.LPC0.EC0.VPC0.GBMD",
+		[ACPI_PATH_WRITE_RAPIDCHARGE] = "\\_SB.PCI0.LPC0.EC0.VPC0.SBMC",
+	},
+	/* max-power (the "extreme" platform_profile choice) cuts power
+	 * instantly on this EC (hard power-off, no shutdown sequence) instead
+	 * of raising limits like on other has_extreme_powermode models, so
+	 * keep it out of platform_profile's choices entirely.
+	 */
+	.has_extreme_powermode = false,
+	/* WMI3 fancurve writes only transmit per-point speed1 (see
+	 * wmi_write_fancurve_custom): temperature thresholds, fan2 speed
+	 * and accel/decel have no WMI backing and never persist. Expose
+	 * only the speed attributes so userspace does not write (and the
+	 * GUI/CLI does not crash on) fields the firmware drops.
+	 */
+	.wmi_fancurve_speed_only = true,
+	/* 82WS (Legion Pro 7 16ARX8H) with BIOS LPCN47WW: a level write was
+	 * validated on this hardware (2026-12-22, loaded with
+	 * allow_unvalidated_fancurve=1): the table applied and read back
+	 * (levels 1,6,8,9,10,10..), both fans followed the WQA3 ladder and
+	 * no power event occurred. Only the write gate differs from
+	 * model_lpcn; every other field must stay in sync with it.
+	 */
+	.fancurve_write_unvalidated = false
 };
 
 static const struct model_config model_kfcn = {
@@ -4055,6 +4111,18 @@ static const struct dmi_system_id optimistic_allowlist[] = {
 			DMI_MATCH(DMI_BIOS_VERSION, "G8CN"),
 		},
 		.driver_data = (void *)&model_g8cn
+	},
+	{
+		// Legion Pro 7 16ARX8H (82WS): fan curve level writes were
+		// validated on LPCN47WW (see model_lpcn_82ws); every other
+		// LPCN BIOS stays on the gated config below.
+		.ident = "82WS-LPCN47WW",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "82WS"),
+			DMI_MATCH(DMI_BIOS_VERSION, "LPCN47WW"),
+		},
+		.driver_data = (void *)&model_lpcn_82ws
 	},
 	{
 		// e.g. Legion Pro 5 2023 or R9000P
@@ -6737,6 +6805,7 @@ wmi_fancurve_speed_unit(const struct model_config *model)
 	       model == &model_uacn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m2cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_lpcn	 ? FAN_SPEED_UNIT_LEVEL :
+	       model == &model_lpcn_82ws ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m0cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m1cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_nrcn	 ? FAN_SPEED_UNIT_LEVEL :
