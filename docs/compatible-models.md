@@ -21,7 +21,7 @@
 - Lenovo Legion 5 15ACH6A (BIOS G9CN30WW), all AMD variant: sensors, fan curve (with mini fan curve), power profile
 - Lenovo Legion 5 17ACH6 (BIOS HHCN31WW): sensors, fan curve, power profile
 - Lenovo Legion 7i 16ITHG6 (BIOS H1CN35WW): sensors, fan curve, power profile
-- Lenovo Legion 7 Pro 16ARX8H (BIOS LPCN47WW): sensors, fan curve, power profile
+- Lenovo Legion Pro 7 16ARX8H (82WS) (BIOS LPCN47WW): sensors, fan curve (speed levels, writes enabled — validated on LPCN47WW, see LPCN note below), power profile
 - Lenovo Legion Pro 5 16ARX8 (82WM) (BIOS LPCN59WW/LPCN65WW): sensors, fan curve (speed levels only, writes disabled by default, see LPCN note below), power profile
 - Lenovo Legion Slim 7 16IRH8 (82Y3) (BIOS M0CN44WW): sensors, power profile; fan curve reads as speed levels only, writes disabled by default (same EC 0x5507 as LPCN, see LPCN note below and [#637](https://github.com/johnfanv2/LenovoLegionLinux/issues/637))
 - Lenovo Legion Slim 7 16APH8 (82Y4) (BIOS M1CN48WW): sensors, power profile; fan curve reads as speed levels only, writes disabled by default (AMD twin of the 16IRH8 above, same EC 0x5507; [#599](https://github.com/johnfanv2/LenovoLegionLinux/issues/599))

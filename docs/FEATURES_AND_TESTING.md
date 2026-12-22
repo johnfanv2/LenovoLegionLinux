@@ -1871,10 +1871,13 @@ stock by the EC).
 
 BIOS LPCN59WW/LPCN65WW, EC 0x5507, AMD Ryzen 7000HX + RTX 40 (R9000P ARX8 in
 China; issues #71, #140, #234). DMI entry `LPCN`, config `model_lpcn`; the
-Legion 7 Pro 16ARX8H shares the BIOS family.
+Legion Pro 7 16ARX8H shares the BIOS family and, since 2026-12-22, has its
+own DMI entry (product 82WS + BIOS `LPCN47WW`, config `model_lpcn_82ws`)
+with fan curve writes enabled.
 
-Fan table unit: **levels**, writes **disabled by default**
-(`fancurve_write_unvalidated`).
+Fan table unit: **levels**; writes **disabled by default** on the generic
+`LPCN` entry (`fancurve_write_unvalidated`), **enabled** on the validated
+82WS/LPCN47WW entry.
 
 - Earlier builds treated the WMI3 table as percent. Only the speed-only layout
   was ever tested on hardware (PR #563 on LPCN65WW: temperature, fan 2 and
@@ -1914,6 +1917,11 @@ Fan table unit: **levels**, writes **disabled by default**
   RPM, which is exactly level 2 of the fan 1 / fan 2 ladders (`1700 1900 ..`,
   `1600 1800 ..`); a percent table would have meant 2 %. A 60 s CPU load
   only reached 53 °C in custom mode, so higher points were not exercised.
+- Validated on an 82WS (Legion Pro 7 16ARX8H, BIOS LPCN47WW) through this
+  driver (2026-12-22, AC, loaded with `allow_unvalidated_fancurve=1`): a
+  GUI "Apply to HW" write went through; the hwmon points read back pwm
+  `25,153,204,229,255,255..` (levels `1,6,8,9,10,10..`) and both fans
+  followed the ladder (3500/3600 RPM at 80 °C). No power event occurred.
 
 - The table can only be raised above the firmware default, never lowered.
   `WQA3` reports `SOUA`/`EOUA` (start/end of the only-upward-adjust range) as
@@ -1934,8 +1942,10 @@ The driver therefore uses `FAN_SPEED_UNIT_LEVEL` for `model_lpcn`:
 minimum. Every send pulls stale bytes into 1..10. `fan1_max` keeps the generic
 10000 (`has_fancurve_defaults` stays off). All fan table writes (hwmon points,
 resume re-apply, default reset) return `EPERM` unless the module is loaded with
-`allow_unvalidated_fancurve=1`. The gate stays on for the whole family,
-because only LPCN59WW has been validated. Owners can set
+`allow_unvalidated_fancurve=1`. The gate stays on for the whole family except
+82WS: a level write was validated there on LPCN47WW (2026-12-22), so the
+dedicated `model_lpcn_82ws` DMI entry/config enables writes without the flag.
+Owners of other LPCN machines can set
 `options legion_laptop allow_unvalidated_fancurve=1` in
 `/etc/modprobe.d/legion_laptop.conf` once the read-only checks below match.
 Userspace refuses bytes above 10 if an older module still reports `percent`
@@ -1997,9 +2007,10 @@ mode, and compare `fan1_input`/`fan2_input` with the ladder. Please report the
 BIOS version, `sudo dmesg | grep -i legion`, the debugfs dump before and after,
 and `sensors` at idle and under load. A level write that also powers the
 laptop off disproves the level theory; report it and leave the gate closed.
-Do not re-enable legiond's `fan_control` on LPCN until a level write is
-confirmed. Once it is, `fancurve_write_unvalidated` can be dropped from
-`model_lpcn`.
+Do not re-enable legiond's `fan_control` on other LPCN machines until a level
+write is confirmed there. It was confirmed on 82WS/LPCN47WW (2026-12-22), so
+`model_lpcn_82ws` drops the gate for that machine while the generic `LPCN`
+entry keeps it for the untested BIOSes.
 
 ## Fan-curve capability and unit checks
 

@@ -22,7 +22,7 @@
 - 联想拯救者 5 15ACH6A（BIOS G9CN30WW），全AMD版本：传感器、风扇曲线（含mini风扇曲线）、电源配置
 - 联想拯救者 5 17ACH6（BIOS HHCN31WW）：传感器、风扇曲线、电源配置
 - 联想拯救者 7i 16ITHG6（BIOS H1CN35WW）：传感器、风扇曲线、电源配置
-- 联想拯救者 7 Pro 16ARX8H（BIOS LPCN47WW）：传感器、风扇曲线、电源配置
+- 联想拯救者 Pro 7 16ARX8H (82WS)（BIOS LPCN47WW）：传感器、风扇曲线（速度等级，已开放写入——已在 LPCN47WW 上验证，见下方 LPCN 说明）、电源配置
 - 联想拯救者 Pro 5 16ARX8 (82WM)（BIOS LPCN59WW/LPCN65WW）：传感器、风扇曲线（仅速度等级，默认禁止写入，见下方 LPCN 说明）、电源配置
 - 联想拯救者 7 16IAX7 (82TD)（BIOS K1CN48WW）：传感器、风扇曲线（写入正常；WMI 回读返回空缓冲区）、电源配置
 - 联想拯救者 Pro 7 16IRX8H（BIOS KWCN54WW）：传感器、风扇曲线、电源配置、风扇解锁（可将风扇上限从约 4400 RPM 提升至约 7100 RPM）
