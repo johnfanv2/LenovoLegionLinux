@@ -111,9 +111,10 @@ mode 0xE0 is entered and ignores later writes (issue #429); use mode 255 and che
 
 ## Legion Pro 7 16IAX10H (83F5, Q7CN)
 
-BIOS Q7CN78WW, EC 0x5508 (fw 1.78), Intel Arrow Lake-HX + RTX 50. DMI entry
-`Q7CN` is qualified on product name `83F5`; config `model_q7cn` in
-`kernel_module/legion-laptop.c` (the header comment cites the DSDT lines).
+BIOS Q7CN78WW, EC 0x5508 (fw 1.78), Intel Arrow Lake-HX + RTX 50. DMI entries
+`Q7CN` are qualified on product names `83F5` and `83F4` (the Y9000P IAX10
+sibling below); config `model_q7cn` in `kernel_module/legion-laptop.c` (the
+header comment cites the DSDT lines).
 
 - Everything goes through WMI: power mode via GameZone `WMAA` 0x2C/0x2D,
   fan RPM / CPU+GPU temperature / fan full speed via Other Method `WMAE`
@@ -262,6 +263,45 @@ Verify: `sudo dmesg | grep -i legion` (no "not in allowlist", EC id 0x5508),
 and `dmesg` logs "fan table data: fan 1 has 10 levels, 1600..5200 RPM" (and
 1700..5400 for fan 2) with `fan1_level_rpm_table` readable (verified on
 Q7CN78WW, Linux 7.2.7).
+
+### Legion Y9000P IAX10 (83F4, Q7CN77WW)
+
+The Legion Y9000P IAX10 is the China-market sibling of the 83F5 above (Lenovo
+ships one user guide for both MTs) and runs the same Q7CN BIOS project: BIOS
+Q7CN77WW, EC 0x5508 (fw 0x2b0), and its DSDT carries the same `ERAX` window,
+`WMAE`/`WQA3` methods and `\_SB.PC00.LPCB.EC0.VPC0` paths, so the `Q7CN 83F4`
+DMI entry reuses `model_q7cn` unchanged.
+
+Verified read-only on Linux 7.3.8 (`insmod legion-laptop.ko ec_readonly=1
+enable_platformprofile=0`, so no EC write was ever attempted):
+
+- all three fans: `legion_hwmon` reads fan1/fan2/fan3 as 1900/1800/2000 RPM,
+  the third fan matching what the in-tree `lenovo_wmi_other` reports as fan4;
+- temperatures through WMI3 (CPU 45, GPU 39 degrees), the ACPI reads agreeing;
+- power mode through WMI (reads 1, `has custom powermode: 1`; the ACPI read
+  fails with `EIO` as expected for this model);
+- the fan curve reads as `u` = 5 with ten points, `fan1_level_rpm_table` is
+  `1600 1900 2000 2200 2400 2800 3400 3800 4100 5100` and
+  `fan2_level_rpm_table` is `1600 1800 2000 2200 2400 2800 3300 3700 4000
+  5100`; the in-tree `lenovo_wmi_other` hwmon reports the same `min`/`max`
+  (1600/5100) for both fans from an independent code path;
+- `fan_fullspeed` readable, `lockfancontroller` returns `EOPNOTSUPP` and
+  `minifancurve` is reported disabled, matching what `model_q7cn` configures;
+- `rapidcharge`, `battery_conservation` and `powerchargemode` readable.
+
+Not tested: fan-curve, full-speed, PL1/PL2, rapid-charge and instant-boot
+writes, and `platform_profile` registration next to `lenovo_wmi_gamezone`
+(the module was loaded with `enable_platformprofile=0`; after `rmmod`
+`/sys/firmware/acpi/platform_profile` still reported `low-power`, so the
+mainline driver was not disturbed).
+
+The keyboard backlight differs from the 83F5: on 83F4 the ACPI path is
+implemented, so `ideapad_laptop` exposes `platform::kbd_backlight` (under
+`VPC2004:00`, `max_brightness` 2; no per-key RGB, and no `048d:c193`
+LampArray device). `model_q7cn`'s `access_method_keyboard = NO_ACCESS` is
+therefore correct for this model and must stay: claiming the LED would fight
+`ideapad_laptop` (and the proposed `HID: lenovo-legion` Gen 10 brightness
+driver) for the same hardware.
 
 ## Legion Pro 5 16ADR10 (83LT, RLCN)
 
