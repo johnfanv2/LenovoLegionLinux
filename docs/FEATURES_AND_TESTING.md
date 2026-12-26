@@ -109,6 +109,27 @@ On the Legion Pro 7 16IRX8H with the same BIOS the EC resets the table to 1..10 
 mode 0xE0 is entered and ignores later writes (issue #429); use mode 255 and check
 `/sys/kernel/debug/legion/ecmemory` offset 0x1F0..0x1F9 after a write.
 
+## Legion Slim 7 16APH8 (82Y4, M1CN)
+
+Read both fan maxima with
+`cat /sys/module/legion_laptop/drivers/platform:legion/*/hwmon/hwmon*/fan{1,2}_max`.
+Each line gives one fan's maximum RPM for the active power mode. The driver
+uses the maximum from that fan's firmware table, or its highest speed step
+when the maximum field is zero. A missing table gives a read error (`-ENODATA`).
+
+The M1CN48WW firmware's `Fan_Set_Table` uses the first payload byte to select
+the RPM and temperature tables. The driver reads the live thermal mode and
+sends `0xff` for Custom. Fan-table writes require AC power and live Custom mode
+on 82Y4 with BIOS M1CN48WW (`model_m1cn_82y4`); other M1CN BIOS versions remain
+gated behind `allow_unvalidated_fancurve`.
+
+On December 1, 2026, an 82Y4 with M1CN48WW was tested on AC in Custom mode:
+raising point 1 from level 1 to 2 (hwmon PWM 25 to 51) read back all ten points
+as requested, and both fans settled at 1800 and 1500 RPM with the CPU and GPU at
+45–46 °C. After restoring level 1, all ten points matched the saved table and
+both fans returned to 0 RPM at the same temperatures. Reloading the driver
+confirmed that Performance mode and the saved table were restored.
+
 ## Legion Pro 7 16IAX10H (83F5, Q7CN)
 
 BIOS Q7CN78WW, EC 0x5508 (fw 1.78), Intel Arrow Lake-HX + RTX 50. DMI entry

@@ -4,7 +4,7 @@
 
 - 联想拯救者 5 15IMH05, 15IMH05H（BIOS EFCN54WW）：传感器、风扇曲线、电源配置
 - Lenovo Legion Slim 5 16AHP9（83DH，BIOS NRCN20WW），第 9 代：传感器、电源模式、自定义模式下的风扇全速控制。风扇曲线仅以转速档位读取；在验证之前默认禁止写入（[#516](https://github.com/johnfanv2/LenovoLegionLinux/issues/516)）。参见 [NRCN 说明](../FEATURES_AND_TESTING.md#legion-slim-5-16ahp9-83dh-nrcn)。
-- Lenovo Legion Slim 7 16APH8（82Y4，BIOS M1CN48WW）：传感器、电源模式；风扇曲线仅以转速档位读取，默认禁止写入（与 Slim 7 16IRH8 同机型的 AMD 版，同为 EC 0x5507；[#599](https://github.com/johnfanv2/LenovoLegionLinux/issues/599)）
+- Lenovo Legion Slim 7 16APH8（82Y4，BIOS M1CN48WW）：支持传感器、电源模式、WMI3 风扇全速控制、双风扇固件最高转速（`fan1_max`/`fan2_max`）以及共享的风扇转速档位表（M1CN48WW 上已启用写入，需接通交流电源并切换到自定义模式；参见 [M1CN 测试结果](FEATURES_AND_TESTING.md#legion-slim-7-16aph882y4m1cn)）
 - 联想拯救者 5 15ACH6H（BIOS GKCN58WW、GKCN57WW 或 GKCN65WW），第六代：传感器、风扇曲线、电源配置
 - 联想拯救者 R9000（R9000K2021H）（BIOS GKCN59WW）：传感器、风扇曲线、电源配置
 - 联想拯救者 5 Pro 16ACH6H (82JQ)（BIOS GKCN58WW）x 2：传感器、风扇曲线、电源配置

@@ -70,6 +70,7 @@ static bool ec_readonly;
                     "FANTABLE_MAX_LEVELS",
                     "FANTABLE_SENSOR_",
                     "MAX_FAN_LEVEL",
+                    "MAX_RPM",
                     "TEMP_REGISTER_",
                     "JYCN_",
                     "WMI_METHOD_ID_FAN_SET_TABLE",
@@ -108,6 +109,9 @@ struct device_attribute {
 };
 struct sensor_device_attribute_2 { struct device_attribute dev_attr; int nr; int index; };
 #define to_sensor_dev_attr_2(attr) container_of(attr, struct sensor_device_attribute_2, dev_attr)
+#define to_sensor_dev_attr(attr) to_sensor_dev_attr_2(attr)
+#define mutex_lock(lock) ((void)0)
+#define mutex_unlock(lock) ((void)0)
 struct ecram { int unused; };
 struct legion_private {
     const struct model_config *conf;
@@ -137,6 +141,8 @@ static ssize_t wmi_read_fancurve_custom(struct legion_private *priv, struct fanc
 }
 static int power_mode, power_error, power_reads, smartfan_reads, thermal_reads, wmi_calls;
 static unsigned long thermal_mode;
+static int ac_supply;
+static int power_supply_is_system_supplied(void) { return ac_supply; }
 static u8 last_payload[0x40];
 static struct wmi_fantable_row firmware_rows[4];
 static int failed_row = -1;
@@ -214,6 +220,8 @@ static void ecram_write(struct ecram *ram, u16 offset, u8 value) {
             "fantable_refresh",
             "sync_powermode_locked",
             "fantable_ensure",
+            "fan_max_show",
+            "m1cn_82y4_fan_write_allowed",
             "wmi_write_fancurve_custom",
             "wmi_write_fancurve_defaults",
             "minifancurve_supported",
@@ -934,6 +942,27 @@ int main(void) {
         firmware_rows[i].fan_id = 2;
         firmware_rows[i].sensor_id = FANTABLE_SENSOR_GPU;
     }
+    {
+        struct sensor_device_attribute_2 cpu = { .index = 0 }, gpu = { .index = 1 };
+        struct legion_private m1cn = { .conf = &model_m1cn };
+        struct device laptop = { &m1cn };
+        struct kobject hwmon = { &laptop };
+        char rpm[16];
+
+        thermal_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        firmware_rows[0].current_fan_max_speed = 4800;
+        firmware_rows[2].current_fan_max_speed = 4900;
+        assert(legion_hwmon_fancurve_is_visible(&hwmon, &sensor_dev_attr_fan2_max.dev_attr.attr, 0));
+        failed_row = 2;
+        assert(fan_max_show(&laptop, &cpu.dev_attr, rpm) > 0 && strcmp(rpm, "4800\n") == 0);
+        assert(fan_max_show(&laptop, &gpu.dev_attr, rpm) == -ENODATA);
+        failed_row = -1;
+        assert(fan_max_show(&laptop, &gpu.dev_attr, rpm) > 0 && strcmp(rpm, "4900\n") == 0);
+        m1cn.conf = &model_nrcn;
+        assert(!legion_hwmon_fancurve_is_visible(&hwmon, &sensor_dev_attr_fan2_max.dev_attr.attr, 0));
+        assert(fan_max_show(&laptop, &cpu.dev_attr, rpm) > 0 && strcmp(rpm, "10000\n") == 0);
+    }
+    /* T2CN calibration must use the same live mode as its SFAN payload. */
     priv.conf = &model_t2cn;
     power_mode = LEGION_WMI_POWERMODE_CUSTOM;
     thermal_mode = LEGION_WMI_POWERMODE_BALANCED;
@@ -1232,6 +1261,40 @@ int main(void) {
         power_mode = LEGION_WMI_POWERMODE_CUSTOM;
         assert(wmi_write_fancurve_custom(&priv, &lycn_req) == 0);
         assert(wmi_calls == calls_before + 1 && last_payload[0] == LEGION_WMI_POWERMODE_CUSTOM);
+    }
+    {
+        struct legion_private m1cn = { .conf = &model_m1cn_82y4 };
+        struct device laptop = { &m1cn };
+        struct kobject kobj_m1cn = { &laptop };
+        int calls = wmi_calls;
+
+        assert(fancurve_write_allowed(&model_m1cn) == -EPERM);
+        assert(fancurve_write_allowed(&model_m1cn_82y4) == 0);
+        assert(wmi_sfan_uses_thermal_mode(&model_m1cn));
+        assert(wmi_sfan_uses_thermal_mode(&model_m1cn_82y4));
+        fancurve_speed_unit_show(&laptop, NULL, unit);
+        assert(strcmp(unit, "level\n") == 0);
+        assert(legion_sysfs_is_visible(&kobj_m1cn, &dev_attr_fan1_level_rpm_table.attr, 0));
+
+        power_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        thermal_mode = LEGION_WMI_POWERMODE_BALANCED;
+        ac_supply = 1;
+        assert(wmi_fancurve_mode(&m1cn) == LEGION_WMI_POWERMODE_BALANCED);
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -EOPNOTSUPP);
+        assert(wmi_calls == calls);
+
+        thermal_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        ac_supply = 0;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -ENOLINK);
+        ac_supply = -ENODEV;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -ENOLINK);
+        ac_supply = 1;
+        ec_readonly = true;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -EPERM);
+        assert(wmi_calls == calls);
+        ec_readonly = false;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == 0);
+        assert(wmi_calls == calls + 1 && last_payload[0] == 0xff);
     }
     printf("PASS: %zu point-attribute cases, unit gates and guarded EC controls\n", cases);
     return 0;

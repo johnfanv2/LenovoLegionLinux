@@ -349,6 +349,7 @@ struct model_config {
 	bool restore_fancurve_on_resume;
 	bool has_single_fan;
 	u16 fan_max_rpm;
+	bool use_firmware_fan_max;
 	bool fanfullspeed_requires_custom_powermode;
 	bool skip_ylogo_light;
 	bool skip_ioport_light;
@@ -1330,6 +1331,7 @@ static const struct model_config model_m0cn = {
 };
 
 static const struct model_config model_m1cn = {
+	.use_firmware_fan_max = true,
 	.registers = &ec_register_offsets_v0,
 	.check_embedded_controller_id = true,
 	.embedded_controller_id = 0x5507,
@@ -1348,18 +1350,46 @@ static const struct model_config model_m1cn = {
 	.access_method_fanspeed = ACCESS_METHOD_WMI3,
 	.access_method_temperature = ACCESS_METHOD_WMI3,
 	.access_method_fancurve = ACCESS_METHOD_WMI3,
-	.access_method_fanfullspeed = ACCESS_METHOD_WMI,
+	.access_method_fanfullspeed = ACCESS_METHOD_WMI3,
 	.acpi_check_dev = false,
 	.ramio_physical_start = 0xFE0B0400,
 	.ramio_size = 0x600,
 	/* Same EC and Fan_Set_Table as model_m0cn and model_lpcn, whose
 	 * tables take levels 1..10 (FAN_SPEED_UNIT_LEVEL) and only speed1.
-	 * No M1CN table dump exists yet, so the unit is inferred from the
-	 * twin and writes need allow_unvalidated_fancurve until a level
-	 * write is validated on M1CN hardware.
+	 * Other M1CN BIOS versions remain untested, so writes stay gated
+	 * unless allow_unvalidated_fancurve is set; 82Y4 with M1CN48WW uses
+	 * model_m1cn_82y4 below (keep the two configs in sync).
 	 */
 	.wmi_fancurve_speed_only = true,
 	.fancurve_write_unvalidated = true
+};
+
+static const struct model_config model_m1cn_82y4 = {
+	.use_firmware_fan_max = true,
+	.registers = &ec_register_offsets_v0,
+	.check_embedded_controller_id = true,
+	.embedded_controller_id = 0x5507,
+	.memoryio_physical_ec_start = 0xC400,
+	.memoryio_size = 0x300,
+	.has_minifancurve = false,
+	.skip_lockfancontroller = true,
+	.has_custom_powermode = true,
+	.access_method_powermode = ACCESS_METHOD_WMI,
+	.access_method_keyboard = ACCESS_METHOD_WMI,
+	.access_method_fanspeed = ACCESS_METHOD_WMI3,
+	.access_method_temperature = ACCESS_METHOD_WMI3,
+	.access_method_fancurve = ACCESS_METHOD_WMI3,
+	.access_method_fanfullspeed = ACCESS_METHOD_WMI3,
+	.acpi_check_dev = false,
+	.ramio_physical_start = 0xFE0B0400,
+	.ramio_size = 0x600,
+	/* 82Y4 (Legion Slim 7 16APH8) with BIOS M1CN48WW: Fan_Set_Table takes
+	 * one shared table of levels 1..10 using the live thermal mode in byte
+	 * 0 (0xff for Custom) and applies writes in Custom mode on AC. Level
+	 * writes and readback were validated on M1CN48WW hardware (2026-12-01).
+	 */
+	.wmi_fancurve_speed_only = true,
+	.fancurve_write_unvalidated = false
 };
 
 static const struct model_config model_m2cn = {
@@ -4263,6 +4293,18 @@ static const struct dmi_system_id optimistic_allowlist[] = {
 		.driver_data = (void *)&model_m0cn
 	},
 	{
+		// Legion Slim 7 16APH8 (82Y4): fan curve level writes were
+		// validated on M1CN48WW (see model_m1cn_82y4); every other
+		// M1CN BIOS stays on the gated config below.
+		.ident = "82Y4-M1CN48WW",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "82Y4"),
+			DMI_MATCH(DMI_BIOS_VERSION, "M1CN48WW"),
+		},
+		.driver_data = (void *)&model_m1cn_82y4
+	},
+	{
 		// e.g. Legion Slim 7 16IRH8 (2023) AMD Ryzen 7 7840HS with RTX 4060
 		.ident = "M1CN",
 		.matches = {
@@ -6808,6 +6850,7 @@ wmi_fancurve_speed_unit(const struct model_config *model)
 	       model == &model_lpcn_82ws ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m0cn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_m1cn	 ? FAN_SPEED_UNIT_LEVEL :
+	       model == &model_m1cn_82y4 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_nrcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_nmcn	 ? FAN_SPEED_UNIT_LEVEL :
 	       model == &model_q8cn	 ? FAN_SPEED_UNIT_LEVEL :
@@ -7109,13 +7152,14 @@ static int wmi_fancurve_mode(struct legion_private *priv);
 
 /*
  * SFAN firmware that selects the RPM ladder from the payload mode byte and
- * drops writes in extreme mode (GZ44 == 7): the mode byte and the RPM
- * calibration must both follow the live thermal mode.
+ * handles extreme mode separately: the payload and RPM calibration both
+ * follow the live thermal mode.
  */
 static bool wmi_sfan_uses_thermal_mode(const struct model_config *conf)
 {
 	return conf == &model_t2cn || conf == &model_t4cn ||
-	       conf == &model_nscn_83fd || conf == &model_r8cn;
+	       conf == &model_nscn_83fd || conf == &model_r8cn ||
+	       conf == &model_m1cn || conf == &model_m1cn_82y4;
 }
 
 /*
@@ -7278,6 +7322,17 @@ static int wmi_fancurve_mode(struct legion_private *priv)
 	}
 }
 
+static int m1cn_82y4_fan_write_allowed(int mode)
+{
+	if (ec_readonly)
+		return -EPERM;
+	if (power_supply_is_system_supplied() <= 0)
+		return -ENOLINK;
+	if (mode != LEGION_WMI_POWERMODE_CUSTOM)
+		return -EOPNOTSUPP;
+	return 0;
+}
+
 static ssize_t wmi_write_fancurve_custom(struct legion_private *priv,
 					 const struct fancurve *fancurve)
 {
@@ -7308,6 +7363,11 @@ static ssize_t wmi_write_fancurve_custom(struct legion_private *priv,
 	if (err < 0)
 		return err;
 	buffer[0] = err;
+	if (model == &model_m1cn_82y4) {
+		err = m1cn_82y4_fan_write_allowed(buffer[0]);
+		if (err)
+			return err;
+	}
 	for (point = 0; point < MAXFANCURVESIZE; point++)
 		speeds[point] = fancurve->points[point].speed1;
 	if (fancurve->fan_speed_unit == FAN_SPEED_UNIT_LEVEL)
@@ -11526,18 +11586,23 @@ static ssize_t fan_max_show(struct device *dev,
 	 * the row's current_fan_max_speed is the fan's real maximum.
 	 */
 	ladder = channel == 1 ? &priv->fantable_fan2 : &priv->fantable_fan1;
-	if (priv->conf->has_fancurve_defaults &&
-	    priv->conf->access_method_fancurve == ACCESS_METHOD_WMI3) {
+	if (priv->conf->use_firmware_fan_max ||
+	    (priv->conf->has_fancurve_defaults &&
+	     priv->conf->access_method_fancurve == ACCESS_METHOD_WMI3)) {
+		int err;
+
 		mutex_lock(&priv->fancurve_mutex);
-		if (!fantable_ensure(priv) &&
-		    (channel == 1 ? priv->fantable_fan2_valid :
-				    priv->fantable_fan1_valid)) {
+		err = fantable_ensure(priv);
+		if (!err && (channel == 1 ? priv->fantable_fan2_valid :
+					    priv->fantable_fan1_valid)) {
 			int max_rpm = ladder->max_rpm;
 
 			mutex_unlock(&priv->fancurve_mutex);
 			return sysfs_emit(buf, "%d\n", max_rpm);
 		}
 		mutex_unlock(&priv->fancurve_mutex);
+		if (priv->conf->use_firmware_fan_max)
+			return err ? err : -ENODATA;
 	}
 
 	if (priv && priv->conf->fan_max_rpm)
@@ -12231,7 +12296,8 @@ static umode_t legion_hwmon_fancurve_is_visible(struct kobject *kobj,
 	if (priv->conf->wmi_fancurve_speed_only &&
 	    (attr == &sensor_dev_attr_minifancurve.dev_attr.attr ||
 	     attr == &sensor_dev_attr_fancurve_defaults_powermode.dev_attr.attr ||
-	     attr == &sensor_dev_attr_fan2_max.dev_attr.attr))
+	     (attr == &sensor_dev_attr_fan2_max.dev_attr.attr &&
+	      !priv->conf->use_firmware_fan_max)))
 		return 0;
 	if (container_of(attr, struct device_attribute, attr)->show ==
 	    autopoint_show) {

@@ -107,6 +107,21 @@ Q7CN/RLCN/QNCN 依据其 DSDT 推断）；`fan_control.sh` 在该属性缺失时
 忽略后续写入（issue #429）；请使用模式 255，并在写入后检查
 `/sys/kernel/debug/legion/ecmemory` 的 0x1F0..0x1F9 偏移。
 
+## Legion Slim 7 16APH8（82Y4，M1CN）
+
+运行 `cat /sys/module/legion_laptop/drivers/platform:legion/*/hwmon/hwmon*/fan{1,2}_max`
+可读取两个风扇在当前电源模式下的最高转速（RPM）。驱动从各风扇的固件表中读取该值；
+若最高转速字段为零，则使用最高档位的转速；若缺少对应的表，读取会返回错误（`-ENODATA`）。
+
+M1CN48WW 固件的 `Fan_Set_Table` 使用负载首字节选择转速与温度表。驱动读取实时热模式，
+在自定义模式下发送 `0xff`。在搭载 M1CN48WW 的 82Y4（`model_m1cn_82y4`）上，写入风扇表需要
+接通交流电源并处于实时自定义模式；其他 M1CN BIOS 版本仍默认受 `allow_unvalidated_fancurve` 保护。
+
+2026 年 12 月 1 日在接通交流电源并处于自定义模式的 82Y4（M1CN48WW）上进行了实机验证：
+将第 1 个节点从档位 1 提高到档位 2（hwmon PWM 从 25 变为 51）后，全部 10 个节点均按请求回读，
+CPU 与 GPU 在 45–46 °C 时双风扇稳定在 1800 与 1500 RPM；恢复为档位 1 后，全部 10 个节点与原表一致，
+相同温度下双风扇回到 0 RPM；重新加载驱动后确认性能模式及保存的风扇表均正常恢复。
+
 ---
 
 > 之后的章节（从 “Legion Pro 7 16IAX10H (83F5, Q7CN)” 开始）尚未翻译，请参阅[英文原文](../FEATURES_AND_TESTING.md#legion-pro-7-16iax10h-83f5-q7cn)。
