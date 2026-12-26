@@ -76,6 +76,8 @@ static bool ec_readonly;
                     "WMI_METHOD_ID_GETTHERMALMODE",
                     "WMI_METHOD_ID_GETSMARTFANMODE",
                     "WMI_METHOD_ID_ISSUPPORTOD",
+                    "WMI_METHOD_ID_ISSUPPORTCPUOC",
+                    "WMI_METHOD_ID_ISSUPPORTGPUOC",
                     "LEGION_WMI_GAMEZONE_GUID",
                 )
             ):
@@ -153,7 +155,10 @@ static ssize_t read_powermode(struct legion_private *priv, int *mode) {
 }
 static bool powerlimit_defaults_available(const struct legion_private *priv, enum OtherMethodFeature feature) { return false; }
 static int wmi_exec_noarg_int(const char *guid, int instance, int method, unsigned long *mode) {
-    if (method == WMI_METHOD_ID_ISSUPPORTOD) return -EIO;
+    if (method == WMI_METHOD_ID_ISSUPPORTOD ||
+        method == WMI_METHOD_ID_ISSUPPORTCPUOC ||
+        method == WMI_METHOD_ID_ISSUPPORTGPUOC)
+        return -EIO;
     if (method == WMI_METHOD_ID_GETSMARTFANMODE) {
         smartfan_reads++;
         *mode = power_mode;
@@ -225,6 +230,7 @@ static void ecram_write(struct ecram *ram, u16 offset, u8 value) {
             "legion_hwmon_fancurve_is_visible",
             "legion_hwmon_sensor_is_visible",
             "legion_attribute_uses_wmi3_powerlimits",
+            "legion_oc_toggle_hidden",
             "legion_sysfs_is_visible",
             "fancurve_speed_unit_show",
         )
