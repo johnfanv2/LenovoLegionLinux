@@ -166,6 +166,56 @@ The device that lists `custom` is usually the one named `lenovo-legion`. If you 
 
 Unfortunately, the `power-profile-deamon` or `powerprofilesctl` currently do not support this mode.
 
+## Graphics modes
+
+`legion_cli graphics-mode choices` lists the modes the firmware advertises.
+`legion_cli graphics-mode status` reports the selected mode, any scheduled
+switch, and whether NVIDIA is still attached.
+
+`sudo legion_cli graphics-mode set hybrid` selects Hybrid. Use `set discrete`
+for Discrete Graphics. Changes to the built-in display routing take effect
+after a restart.
+
+On the Legion Slim 7 16APH8 (82Y4), run
+`sudo legion_cli graphics-mode set hybrid-igpu-only` from your desktop, then
+restart. The CLI saves the request, and the startup unit applies it before
+sign-in. Run `sudo legion_cli graphics-mode set hybrid` to cancel a pending
+switch.
+
+To always start in integrated graphics only on every boot (even after switching
+to Hybrid during a session), run
+`sudo legion_cli graphics-mode boot-default hybrid-igpu-only`. Run
+`sudo legion_cli graphics-mode boot-default keep` to keep whichever mode was
+last active. The boot-default policy applies on startup (`LEGION_GRAPHICS_APPLY_TRIGGER=boot`)
+before sign-in, skips hibernate resume so running sessions keep their current
+mode, and skips Discrete mode.
+
+The [systemd unit](../extra/service/legion-graphics.service) runs
+`legion_cli graphics-mode apply` at boot. It waits for NVIDIA to enter D3cold
+and uses `lsof` to check for open device files before asking the firmware to
+disconnect NVIDIA. It also reapplies a saved iGPU-only choice when NVIDIA
+returns on later boots. Hybrid Auto appears in the mode list; its firmware can
+request removal on AC power changes, so CLI selection is deferred.
+
+On systems with a system-wide `legion_cli` and `lsof`, install the unit from
+this source tree and enable it for the next boot:
+
+```bash
+sudo install -m 644 extra/service/legion-graphics.service /etc/systemd/system/
+sudo install -m 755 python/legion_linux/legion_linux/legion-graphics-sleep /etc/systemd/system-sleep/legion-graphics
+sudo systemctl enable legion-graphics.service
+```
+
+The unit starts the sign-in screen after the command finishes or times out, and
+the sleep hook re-disconnects NVIDIA on hibernate resume before user sessions
+thaw. On NixOS, include both `legion_cli` and `lsof` in
+`environment.systemPackages` so the unit can find them.
+
+Alternatively, run `sudo legion_cli graphics-mode boot-support enable` to have
+the CLI install and manage the startup unit and hibernate sleep hook directly.
+Use `disable` in place of `enable` to remove the CLI-managed setup. Removing
+the last enabled boot unit clears any pending switch and boot-default policy.
+
 ## Enable or disable the mini fan curve
 
 If the laptop stays cool for a longer time, the embedded controller can switch to a built-in "mini fan curve" with only 4 points (`auto_points_size` drops to 4 and `EC minifancurve on cool: true` appears in `/sys/kernel/debug/legion/fancurve`). If you want the EC to keep using your configured full fan curve even when cool, disable the mini fan curve. Not all models support this feature (unsupported models either hide `minifancurve` or report an error in `cat /sys/kernel/debug/legion/fancurve`).

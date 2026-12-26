@@ -6,7 +6,9 @@ try:
 except ImportError:
     argcomplete = None
 import argparse
+import json
 import logging
+import subprocess
 import sys
 import os
 
@@ -14,6 +16,8 @@ import os
 # pylint: disable=wrong-import-position
 sys.path.insert(0, os.path.dirname(__file__) + "/..")
 import legion_linux.legion
+from legion_linux.graphics import BootDefault, GraphicsMode, Mode
+from legion_linux.graphics_boot import BootSupportAction
 from legion_linux.legion import LegionModelFacade
 
 logging.basicConfig()
@@ -445,6 +449,54 @@ def set_feature(legion: LegionModelFacade, name, values, **_) -> int:
     return EXIT_FEATURE_NOT_FOUND
 
 
+def _run_graphics_action(graphics, args):
+    action = args.graphics_action
+    if action == "choices":
+        return "\n".join(mode.value for mode in graphics.choices())
+    if action == "status":
+        return json.dumps(graphics.status())
+    if action == "boot-default":
+        return graphics.set_boot_default(BootDefault(args.policy))
+    if action == "set":
+        message = graphics.set(Mode(args.mode))
+        return json.dumps(graphics.status()) if args.json else message
+    return graphics.apply()
+
+
+def graphics_mode(args):
+    graphics = GraphicsMode()
+    try:
+        if args.graphics_action == "boot-support":
+            graphics.configure_boot_support(BootSupportAction(args.boot_action))
+        elif not graphics.choices():
+            if args.graphics_action == "apply":
+                return EXIT_OK
+            print("The firmware does not expose graphics modes.", file=sys.stderr)
+            return EXIT_FEATURE_UNAVAILABLE
+        else:
+            print(_run_graphics_action(graphics, args))
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Graphics mode: {error}", file=sys.stderr)
+        return 1
+    return EXIT_OK
+
+
+def add_graphics_commands(subcommands):
+    parser = subcommands.add_parser("graphics-mode", help="Read, select, or apply a firmware graphics mode")
+    actions = parser.add_subparsers(dest="graphics_action", required=True)
+    actions.add_parser("choices", help="List the graphics modes advertised by firmware")
+    status = actions.add_parser("status", help="Show the selected mode and NVIDIA state as JSON")
+    status.add_argument("--json", action="store_true", help="Show JSON output")
+    mode = actions.add_parser("set", help="Select a graphics mode")
+    mode.add_argument("mode", choices=[Mode.HYBRID.value, Mode.IGPU_ONLY.value, Mode.DISCRETE.value])
+    mode.add_argument("--json", action="store_true", help="Show JSON output")
+    actions.add_parser("apply", help="Apply iGPU-only at startup before sign-in")
+    boot = actions.add_parser("boot-support", help="Manage iGPU-only startup setup")
+    boot.add_argument("boot_action", choices=[action.value for action in BootSupportAction])
+    boot_default = actions.add_parser("boot-default", help="Configure whether every boot starts in iGPU-only")
+    boot_default.add_argument("policy", choices=[policy.value for policy in BootDefault])
+
+
 def create_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Legion CLI")
     parser.add_argument(
@@ -510,6 +562,8 @@ def create_argparser() -> argparse.ArgumentParser:
     set_feature_cmd.add_argument("name", type=str, help="Name of feature")
     set_feature_cmd.add_argument("values", type=str, help="Value of feature", nargs="+")
     set_feature_cmd.set_defaults(func=set_feature)
+
+    add_graphics_commands(subcommands)
 
     bootlogo_parser = subcommands.add_parser("boot-logo", help="Custom Boot Logo")
     bootlogo_sub = bootlogo_parser.add_subparsers(dest="bootlogo_cmd")
@@ -579,6 +633,8 @@ def main():
     if args.subcommand is None:
         parser.print_help()
         return 0
+    if args.subcommand == "graphics-mode":
+        return graphics_mode(args)
     legion = LegionModelFacade(expect_hwmon=not args.donotexpecthwmon)
     for cmd in cmd_group:
         cmd.set_model(legion)

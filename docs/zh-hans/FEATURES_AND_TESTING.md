@@ -107,6 +107,16 @@ Q7CN/RLCN/QNCN 依据其 DSDT 推断）；`fan_control.sh` 在该属性缺失时
 忽略后续写入（issue #429）；请使用模式 255，并在写入后检查
 `/sys/kernel/debug/legion/ecmemory` 的 0x1F0..0x1F9 偏移。
 
+## Legion Slim 7 16APH8（82Y4，M1CN）
+
+启用[启动单元](usage.md#显卡模式)，从桌面使用 `legion_cli` 选择纯核显模式
+（`sudo legion_cli graphics-mode set hybrid-igpu-only`）。
+用 `legion_cli graphics-mode status` 确认 `pending_mode` 为 `hybrid-igpu-only`，然后重启。
+再次检查，确认 `selected_mode` 为 `hybrid-igpu-only`，`dgpu_state` 为 `detached`，
+且 `pending_mode` 为 `null`。
+如果 NVIDIA 仍然连接，请查看 `journalctl -b -u legion-graphics.service`。
+断开独显需要 NVIDIA 的 D3cold 功能可用。
+
 ---
 
 > 之后的章节（从 “Legion Pro 7 16IAX10H (83F5, Q7CN)” 开始）尚未翻译，请参阅[英文原文](../FEATURES_AND_TESTING.md#legion-pro-7-16iax10h-83f5-q7cn)。

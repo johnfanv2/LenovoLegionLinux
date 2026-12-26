@@ -168,6 +168,46 @@ echo custom > /sys/class/platform-profile/platform-profile-0/profile
 
 遗憾的是，目前 `power-profile-deamon` 或 `powerprofilesctl` 还不支持该模式。
 
+## 显卡模式
+
+`legion_cli graphics-mode choices` 列出固件报告支持的模式。
+`legion_cli graphics-mode status` 显示当前模式、待执行的切换以及 NVIDIA 设备是否仍连接。
+
+运行 `sudo legion_cli graphics-mode set hybrid` 选择混合模式，也可以用
+`set discrete` 选择独显模式。内置屏幕的显卡线路切换在重启后生效。
+
+在 Legion Slim 7 16APH8（82Y4）上，从桌面运行
+`sudo legion_cli graphics-mode set hybrid-igpu-only`，然后重启。CLI 会保存请求，
+启动单元会在登录前应用该模式。运行 `sudo legion_cli graphics-mode set hybrid`
+可以取消待执行的切换。
+
+如果希望每次开机都默认进入纯核显模式（即使在本次会话中切回了混合模式），可运行
+`sudo legion_cli graphics-mode boot-default hybrid-igpu-only`。运行
+`sudo legion_cli graphics-mode boot-default keep` 可恢复为保留上次使用的模式。
+该默认策略仅在系统启动时（`LEGION_GRAPHICS_APPLY_TRIGGER=boot`）于登录前生效，
+休眠恢复时不会强行切换当前会话的模式，也会跳过独显直连模式。
+
+[systemd 单元](../../extra/service/legion-graphics.service)会在启动时运行
+`legion_cli graphics-mode apply`。它会等待 NVIDIA 进入 D3cold，并通过 `lsof`
+检查设备文件的占用情况，再请求固件断开 NVIDIA。如果 NVIDIA 在后续启动时重新出现，
+该单元会重新应用已保存的纯核显模式。模式列表也会显示 Hybrid Auto；交流电源状态变化时，
+固件可能请求断开独显，因此 CLI 暂缓提供此模式的切换。
+
+如果系统全局安装了 `legion_cli` 和 `lsof`，可以从源码目录安装启动单元与休眠钩子并在下次启动时生效：
+
+```bash
+sudo install -m 644 extra/service/legion-graphics.service /etc/systemd/system/
+sudo install -m 755 python/legion_linux/legion_linux/legion-graphics-sleep /etc/systemd/system-sleep/legion-graphics
+sudo systemctl enable legion-graphics.service
+```
+
+systemd 会等命令完成或超时后启动登录界面，休眠钩子则会在休眠恢复解冻用户会话前重新断开 NVIDIA。
+在 NixOS 上，请将 `legion_cli` 和 `lsof` 加入 `environment.systemPackages`，让单元能够找到它们。
+
+也可以在终端运行 `sudo legion_cli graphics-mode boot-support enable`，由 CLI 直接安装并管理
+启动单元与休眠恢复钩子。将 `enable` 换成 `disable` 即可移除 CLI 管理的配置。移除最后一份已启用的
+启动支持时，CLI 会清除待执行的显卡切换与默认启动策略。
+
 ## 启用或禁用迷你风扇曲线
 
 如果笔记本长时间保持低温，嵌入式控制器（EC）可能会切换到内置的 4 节点“迷你风扇曲线”（此时 `auto_points_size` 变为 4，且 `/sys/kernel/debug/legion/fancurve` 显示 `EC minifancurve on cool: true`）。如果你希望在低温下也始终保持完整的自定义风扇曲线，请禁用迷你风扇曲线。并非所有机型都支持此功能（不支持的机型会隐藏 `minifancurve`，或在运行 `cat /sys/kernel/debug/legion/fancurve` 时报告错误）。

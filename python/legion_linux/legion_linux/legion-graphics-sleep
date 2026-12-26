@@ -1,0 +1,118 @@
+#!/bin/sh
+# Disconnect NVIDIA after hibernate before systemd thaws user sessions, use
+# shutdown hibernation mode while the dGPU is detached to bypass firmware
+# _PTS(4), and restore the active VT if a freshly enumerated GPU switched it.
+set -eu
+
+sleep_mode_action="${SYSTEMD_SLEEP_ACTION:-${2:-}}"
+if [ -n "${SYSTEMD_SLEEP_ACTION:-}" ]; then
+  case "$SYSTEMD_SLEEP_ACTION" in
+    hibernate|hybrid-sleep) ;;
+    *) exit 0 ;;
+  esac
+else
+  case "${2:-}" in
+    hibernate|hybrid-sleep|suspend-then-hibernate) ;;
+    *) exit 0 ;;
+  esac
+fi
+
+if [ -n "${LEGION_IGPUMODE_PATH:-}" ]; then
+  igpumode_path="$LEGION_IGPUMODE_PATH"
+elif [ -e /sys/module/legion_laptop/drivers/platform:legion/legion/igpumode ]; then
+  igpumode_path=/sys/module/legion_laptop/drivers/platform:legion/legion/igpumode
+else
+  igpumode_path=/sys/module/legion_laptop/drivers/platform:legion/PNP0C09:00/igpumode
+fi
+[ -e "$igpumode_path" ] || exit 0
+
+export PATH="${LEGION_SLEEP_PATH:-/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin}"
+pci_devices_dir="${LEGION_PCI_DEVICES_DIR:-/sys/bus/pci/devices}"
+power_disk_path="${LEGION_POWER_DISK_PATH:-/sys/power/disk}"
+tty_active="${LEGION_TTY_ACTIVE:-/sys/class/tty/tty0/active}"
+state_file="${LEGION_SLEEP_VT_STATE:-/run/legion-graphics-pre-sleep-vt}"
+
+has_nvidia_gpu() {
+  [ -d "$pci_devices_dir" ] || return 1
+  for dev in "$pci_devices_dir"/*; do
+    [ -r "$dev/vendor" ] && [ -r "$dev/class" ] || continue
+    vendor=""
+    dev_class=""
+    IFS= read -r vendor < "$dev/vendor" || [ -n "$vendor" ] || continue
+    IFS= read -r dev_class < "$dev/class" || [ -n "$dev_class" ] || continue
+    case "$vendor:$dev_class" in
+      0x10de:0x03*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+select_detached_hibernate_mode() {
+  [ "$sleep_mode_action" != "hybrid-sleep" ] || return 0
+  [ -r "$igpumode_path" ] && [ -w "$power_disk_path" ] || return 0
+  igpu_mode=""
+  IFS= read -r igpu_mode < "$igpumode_path" || [ -n "$igpu_mode" ] || return 0
+  [ "$igpu_mode" = "1" ] || return 0
+  if has_nvidia_gpu; then
+    return 0
+  fi
+  printf 'shutdown\n' > "$power_disk_path" 2>/dev/null || true
+}
+
+read_active_vt() {
+  [ -r "$tty_active" ] || return 1
+  active_tty=""
+  IFS= read -r active_tty < "$tty_active" || [ -n "$active_tty" ] || return 1
+  case "$active_tty" in
+    tty[0-9]*) vt="${active_tty#tty}" ;;
+    *) return 1 ;;
+  esac
+  case "$vt" in
+    ""|*[!0-9]*|0) return 1 ;;
+  esac
+  printf '%s\n' "$vt"
+}
+
+restore_vt() {
+  [ -r "$state_file" ] || return 0
+  saved_vt=""
+  IFS= read -r saved_vt < "$state_file" || [ -n "$saved_vt" ] || true
+  rm -f "$state_file"
+  case "$saved_vt" in
+    ""|*[!0-9]*|0) return 0 ;;
+  esac
+  cur_vt="$(read_active_vt || true)"
+  if [ -n "$cur_vt" ] && [ "$cur_vt" = "$saved_vt" ]; then
+    return 0
+  fi
+  if command -v chvt >/dev/null 2>&1 && timeout 5s chvt "$saved_vt" >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v busctl >/dev/null 2>&1; then
+    timeout 5s busctl call org.freedesktop.login1 /org/freedesktop/login1/seat/seat0 org.freedesktop.login1.Seat SwitchTo u "$saved_vt" >/dev/null 2>&1 || true
+  fi
+}
+
+case "${1:-}" in
+  pre)
+    select_detached_hibernate_mode
+    rm -f "$state_file"
+    if vt="$(read_active_vt)"; then
+      printf '%s\n' "$vt" > "$state_file"
+    fi
+    exit 0
+    ;;
+  post)
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+status=0
+if command -v legion_cli >/dev/null 2>&1 && legion_cli graphics-mode apply --help >/dev/null 2>&1; then
+  LEGION_GRAPHICS_APPLY_TRIGGER=resume timeout --kill-after=5s 90s legion_cli graphics-mode apply || status=$?
+fi
+
+restore_vt
+exit "$status"
