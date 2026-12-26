@@ -176,7 +176,14 @@ echo custom > /sys/class/platform-profile/platform-profile-0/profile
 运行 `sudo legion_cli graphics-mode set hybrid` 选择混合模式，也可以用
 `set discrete` 选择独显模式。内置屏幕的显卡线路切换在重启后生效。
 
-在 Legion Slim 7 16APH8（82Y4）上，从桌面运行
+在 Legion Slim 7 16APH8（82Y4）上，处于混合模式时可运行
+`sudo legion_cli graphics-mode switch-integrated-live` 尝试在当前桌面会话中实时切换到纯核显模式。
+该命令会请求桌面环境释放 NVIDIA 显示设备、渲染节点及 HDMI 音频声卡（通过 NVIDIA 输出的音频可能会停止），
+并在请求固件断开 NVIDIA 前检查活动显示器、已打开的显卡/音频设备文件及 GPU 休眠状态。如果仍有进程占用设备文件，
+错误信息会列出 `lsof` 检测到的进程与设备；若已启用启动服务且该服务可调用 `lsof`，命令还会自动预约在下次启动时完成切换。
+若本次实时切换受阻，固件将保持混合模式，并重新向桌面环境通告这些设备。
+
+若希望直接预约在重启时切换，可从桌面运行
 `sudo legion_cli graphics-mode set hybrid-igpu-only`，然后重启。CLI 会保存请求，
 启动单元会在登录前应用该模式。运行 `sudo legion_cli graphics-mode set hybrid`
 可以取消待执行的切换。

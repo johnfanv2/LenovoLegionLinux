@@ -177,6 +177,17 @@ for Discrete Graphics. Changes to the built-in display routing take effect
 after a restart.
 
 On the Legion Slim 7 16APH8 (82Y4), run
+`sudo legion_cli graphics-mode switch-integrated-live` from Hybrid to try the
+switch in your current session. The command asks the desktop to release the
+NVIDIA display, render device, and HDMI audio card (sound playing through
+NVIDIA may stop). Before asking firmware to disconnect NVIDIA, it checks active
+displays, open graphics and audio files, and GPU sleep state. If files are
+still open, the error lists the processes and devices found by `lsof`. If the
+startup service is enabled and has access to `lsof`, the command also schedules
+the switch for the next boot. A blocked attempt announces the devices back to
+the desktop while firmware remains in Hybrid.
+
+To schedule the switch for restart directly, run
 `sudo legion_cli graphics-mode set hybrid-igpu-only` from your desktop, then
 restart. The CLI saves the request, and the startup unit applies it before
 sign-in. Run `sudo legion_cli graphics-mode set hybrid` to cancel a pending

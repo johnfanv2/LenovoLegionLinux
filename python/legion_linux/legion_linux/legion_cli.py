@@ -8,6 +8,7 @@ except ImportError:
 import argparse
 import json
 import logging
+import signal
 import subprocess
 import sys
 import os
@@ -16,7 +17,7 @@ import os
 # pylint: disable=wrong-import-position
 sys.path.insert(0, os.path.dirname(__file__) + "/..")
 import legion_linux.legion
-from legion_linux.graphics import BootDefault, GraphicsMode, Mode
+from legion_linux.graphics import BootDefault, GraphicsMode, LiveSwitchBlocked, LiveSwitchIncomplete, Mode
 from legion_linux.graphics_boot import BootSupportAction
 from legion_linux.legion import LegionModelFacade
 
@@ -449,12 +450,26 @@ def set_feature(legion: LegionModelFacade, name, values, **_) -> int:
     return EXIT_FEATURE_NOT_FOUND
 
 
+def _switch_integrated_live(graphics):
+    # The control helper sends SIGTERM when its session ends.
+    def cancel_switch(_signum, _frame):
+        raise InterruptedError("The live graphics switch was canceled.")
+
+    previous = signal.signal(signal.SIGTERM, cancel_switch)
+    try:
+        return graphics.switch_integrated_live()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def _run_graphics_action(graphics, args):
     action = args.graphics_action
     if action == "choices":
         return "\n".join(mode.value for mode in graphics.choices())
     if action == "status":
         return json.dumps(graphics.status())
+    if action == "switch-integrated-live":
+        return _switch_integrated_live(graphics)
     if action == "boot-default":
         return graphics.set_boot_default(BootDefault(args.policy))
     if action == "set":
@@ -475,6 +490,12 @@ def graphics_mode(args):
             return EXIT_FEATURE_UNAVAILABLE
         else:
             print(_run_graphics_action(graphics, args))
+    except LiveSwitchIncomplete as error:
+        print(f"Live graphics switch incomplete. {error}", file=sys.stderr)
+        return 3
+    except LiveSwitchBlocked as error:
+        print(f"Live switch blocked: {error}", file=sys.stderr)
+        return 2
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"Graphics mode: {error}", file=sys.stderr)
         return 1
@@ -490,6 +511,7 @@ def add_graphics_commands(subcommands):
     mode = actions.add_parser("set", help="Select a graphics mode")
     mode.add_argument("mode", choices=[Mode.HYBRID.value, Mode.IGPU_ONLY.value, Mode.DISCRETE.value])
     mode.add_argument("--json", action="store_true", help="Show JSON output")
+    actions.add_parser("switch-integrated-live", help="Ask the desktop to release NVIDIA and try iGPU-only now")
     actions.add_parser("apply", help="Apply iGPU-only at startup before sign-in")
     boot = actions.add_parser("boot-support", help="Manage iGPU-only startup setup")
     boot.add_argument("boot_action", choices=[action.value for action in BootSupportAction])
