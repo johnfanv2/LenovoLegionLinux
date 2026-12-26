@@ -84,6 +84,7 @@ Note:
 
 - **If you want to reset your fan curve, just toggle the power mode with Ctrl+Q or Fn+Q, or restart, and the firmware defaults are restored.**
 - The hardware resets the fan curve when you change power mode, suspend, or restart. Re-apply it via the GUI/CLI (or enable `legiond` to apply presets automatically).
+- Userspace tools can inspect the read-only `fancurve_write_status` sysfs attribute under the Legion platform device (`supported`, `requires-custom`, `requires-ac`, `read-only`, `unvalidated`, or `unsupported`) to determine why fan-curve writes are currently permitted or blocked without probing a write.
 
 ## Change power mode from software
 

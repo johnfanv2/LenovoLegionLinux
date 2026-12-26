@@ -349,6 +349,8 @@ struct model_config {
 	bool restore_fancurve_on_resume;
 	bool has_single_fan;
 	u16 fan_max_rpm;
+	bool fancurve_requires_ac;
+	bool fancurve_requires_custom_powermode;
 	bool fanfullspeed_requires_custom_powermode;
 	bool skip_ylogo_light;
 	bool skip_ioport_light;
@@ -7278,6 +7280,39 @@ static int wmi_fancurve_mode(struct legion_private *priv)
 	}
 }
 
+static int fan_control_write_allowed(struct legion_private *priv);
+
+static int fancurve_runtime_write_allowed(struct legion_private *priv)
+{
+	const struct model_config *conf = priv->conf;
+	int mode, err;
+
+	if (ec_readonly)
+		return -EPERM;
+
+	err = fan_control_write_allowed(priv);
+	if (err)
+		return err;
+
+	if (conf->fancurve_requires_ac &&
+	    power_supply_is_system_supplied() <= 0)
+		return -ENOLINK;
+
+	if (conf->fancurve_requires_custom_powermode) {
+		err = read_fan_control_mode(priv, &mode);
+		if (err)
+			return err;
+		if (mode != LEGION_WMI_POWERMODE_CUSTOM)
+			return -EOPNOTSUPP;
+	} else if (conf->access_method_fancurve == ACCESS_METHOD_WMI3) {
+		err = wmi_fancurve_mode(priv);
+		if (err < 0)
+			return err;
+	}
+
+	return 0;
+}
+
 static ssize_t wmi_write_fancurve_custom(struct legion_private *priv,
 					 const struct fancurve *fancurve)
 {
@@ -7302,6 +7337,13 @@ static ssize_t wmi_write_fancurve_custom(struct legion_private *priv,
 	// CreateByteField (Arg2, 0x14, FSS7)
 	// CreateByteField (Arg2, 0x16, FSS8)
 	// CreateByteField (Arg2, 0x18, FSS9)
+
+	if (model->fancurve_requires_ac ||
+	    model->fancurve_requires_custom_powermode) {
+		err = fancurve_runtime_write_allowed(priv);
+		if (err)
+			return err;
+	}
 
 	memset(buffer, 0, sizeof(buffer));
 	err = wmi_fancurve_mode(priv);
@@ -10595,8 +10637,45 @@ static ssize_t fancurve_speed_unit_show(struct device *dev,
 
 static DEVICE_ATTR_RO(fancurve_speed_unit);
 
+static ssize_t fancurve_write_status_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	struct legion_private *priv = dev_get_drvdata(dev);
+	int err;
+
+	if (priv->conf->access_method_fancurve == ACCESS_METHOD_NO_ACCESS)
+		return sysfs_emit(buf, "unsupported\n");
+	if (priv->conf->fancurve_write_unvalidated &&
+	    !allow_unvalidated_fancurve)
+		return sysfs_emit(buf, "unvalidated\n");
+	if (ec_readonly)
+		return sysfs_emit(buf, "read-only\n");
+
+	mutex_lock(&priv->fancurve_mutex);
+	err = fancurve_runtime_write_allowed(priv);
+	mutex_unlock(&priv->fancurve_mutex);
+
+	switch (err) {
+	case 0:
+		return sysfs_emit(buf, "supported\n");
+	case -EPERM:
+	case -EBUSY:
+		return sysfs_emit(buf, "read-only\n");
+	case -ENOLINK:
+		return sysfs_emit(buf, "requires-ac\n");
+	case -EOPNOTSUPP:
+		return sysfs_emit(buf, "requires-custom\n");
+	default:
+		return err;
+	}
+}
+
+static DEVICE_ATTR_RO(fancurve_write_status);
+
 static struct attribute *legion_sysfs_attributes[] = {
 	&dev_attr_fancurve_speed_unit.attr,
+	&dev_attr_fancurve_write_status.attr,
 	&dev_attr_fan1_level_rpm_table.attr,
 	&dev_attr_fan2_level_rpm_table.attr,
 	&dev_attr_cpu_longterm_powerlimit_defaults.attr,

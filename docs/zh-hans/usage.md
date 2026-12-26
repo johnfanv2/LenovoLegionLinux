@@ -83,6 +83,7 @@ options:
 
 - **如果你想重置风扇曲线，只需按下 Ctrl+Q 或 Fn+Q 切换电源模式，或重启系统即可恢复固件默认。**
 - 更换电源模式、挂起或重启时，硬件会重置风扇曲线；可以通过 GUI/CLI 重新应用（或启用 `legiond` 自动应用预设）。
+- 用户空间工具可读取 Legion 平台设备下的只读 sysfs 属性 `fancurve_write_status`（返回 `supported`、`requires-custom`、`requires-ac`、`read-only`、`unvalidated` 或 `unsupported`），无需尝试写入即可判断当前是否允许写入风扇曲线及受限原因。
 
 ---
 

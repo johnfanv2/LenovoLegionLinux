@@ -108,6 +108,8 @@ struct device_attribute {
 };
 struct sensor_device_attribute_2 { struct device_attribute dev_attr; int nr; int index; };
 #define to_sensor_dev_attr_2(attr) container_of(attr, struct sensor_device_attribute_2, dev_attr)
+#define mutex_lock(lock) ((void)0)
+#define mutex_unlock(lock) ((void)0)
 struct ecram { int unused; };
 struct legion_private {
     const struct model_config *conf;
@@ -137,6 +139,8 @@ static ssize_t wmi_read_fancurve_custom(struct legion_private *priv, struct fanc
 }
 static int power_mode, power_error, power_reads, smartfan_reads, thermal_reads, wmi_calls;
 static unsigned long thermal_mode;
+static int ac_supply = 1;
+static int power_supply_is_system_supplied(void) { return ac_supply; }
 static u8 last_payload[0x40];
 static struct wmi_fantable_row firmware_rows[4];
 static int failed_row = -1;
@@ -214,19 +218,22 @@ static void ecram_write(struct ecram *ram, u16 offset, u8 value) {
             "fantable_refresh",
             "sync_powermode_locked",
             "fantable_ensure",
+            "lockfancontroller_supported",
+            "ec_read_lockfancontroller",
+            "fan_control_write_allowed",
+            "fancurve_runtime_write_allowed",
             "wmi_write_fancurve_custom",
             "wmi_write_fancurve_defaults",
             "minifancurve_supported",
-            "lockfancontroller_supported",
             "ec_read_minifancurve",
             "ec_write_minifancurve",
-            "ec_read_lockfancontroller",
             "ec_write_lockfancontroller",
             "legion_hwmon_fancurve_is_visible",
             "legion_hwmon_sensor_is_visible",
             "legion_attribute_uses_wmi3_powerlimits",
             "legion_sysfs_is_visible",
             "fancurve_speed_unit_show",
+            "fancurve_write_status_show",
         )
         functions = "\n".join(function(source, name) for name in names)
         point_attrs = re.findall(r"SENSOR_DEVICE_ATTR_2_RW\((\w+),\s*autopoint,\s*(\w+),\s*(\d+)\)", source)
@@ -1232,6 +1239,81 @@ int main(void) {
         power_mode = LEGION_WMI_POWERMODE_CUSTOM;
         assert(wmi_write_fancurve_custom(&priv, &lycn_req) == 0);
         assert(wmi_calls == calls_before + 1 && last_payload[0] == LEGION_WMI_POWERMODE_CUSTOM);
+    }
+    {
+        struct model_config no_fancurve = { .access_method_fancurve = ACCESS_METHOD_NO_ACCESS };
+        struct model_config custom_ac = model_lpcn_82ws;
+        struct legion_private status_priv = { .conf = &no_fancurve };
+        struct device laptop = { &status_priv };
+        char status[32];
+        int calls = wmi_calls;
+
+        /* ACCESS_METHOD_NO_ACCESS reports unsupported. */
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "unsupported\n") == 0);
+
+        /* Gated WMI3 models report unvalidated until allow_unvalidated_fancurve. */
+        status_priv.conf = &model_m1cn;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "unvalidated\n") == 0);
+        allow_unvalidated_fancurve = true;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "supported\n") == 0);
+        allow_unvalidated_fancurve = false;
+
+        /* Validated models report supported, and read-only under ec_readonly. */
+        status_priv.conf = &model_lpcn_82ws;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "supported\n") == 0);
+        ec_readonly = true;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "read-only\n") == 0);
+        ec_readonly = false;
+
+        /* require_unlocked_fan_controller reports read-only while locked. */
+        status_priv.conf = &model_n2cn;
+        ec_space[model_n2cn.registers->EXT_LOCKFANCONTROLLER] = EC_LOCKFANCONTROLLER_ON;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "read-only\n") == 0);
+        ec_space[model_n2cn.registers->EXT_LOCKFANCONTROLLER] = EC_LOCKFANCONTROLLER_OFF;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "supported\n") == 0);
+
+        /* Extreme mode on live-thermal SFAN models reports requires-custom. */
+        status_priv.conf = &model_t2cn;
+        thermal_mode = LEGION_WMI_POWERMODE_MAX_POWER;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "requires-custom\n") == 0);
+        thermal_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "supported\n") == 0);
+
+        /* AC + Custom policy flags gate both status and wmi_write_fancurve_custom. */
+        custom_ac.fancurve_requires_ac = true;
+        custom_ac.fancurve_requires_custom_powermode = true;
+        status_priv.conf = &custom_ac;
+        power_mode = LEGION_WMI_POWERMODE_BALANCED;
+        ac_supply = 1;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "requires-custom\n") == 0);
+        assert(wmi_write_fancurve_custom(&status_priv, &requested) == -EOPNOTSUPP);
+        assert(wmi_calls == calls);
+
+        power_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        ac_supply = 0;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "requires-ac\n") == 0);
+        assert(wmi_write_fancurve_custom(&status_priv, &requested) == -ENOLINK);
+        assert(wmi_calls == calls);
+
+        ac_supply = 1;
+        power_error = -EIO;
+        assert(fancurve_write_status_show(&laptop, NULL, status) == -EIO);
+        power_error = 0;
+        assert(fancurve_write_status_show(&laptop, NULL, status) > 0);
+        assert(strcmp(status, "supported\n") == 0);
+        assert(wmi_write_fancurve_custom(&status_priv, &requested) == 0);
+        assert(wmi_calls == calls + 1);
     }
     printf("PASS: %zu point-attribute cases, unit gates and guarded EC controls\n", cases);
     return 0;
