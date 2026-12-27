@@ -275,5 +275,22 @@ With the GUI, the touch pad is enabled/disabled by checking/unchecking the box `
 
 ## Keyboard Backlight
 
+- Lenovo Spectrum RGB backlight (e.g. ITE 8258 `048d:c176` 24-zone keyboards): supported natively by `legion_cli` and `legion_gui` via Linux `hidraw` (Usage Page `0xFF89`, Report `0x07`).
+  - For non-root access, install the provided udev rule (`70-` prefix ensures `TAG+="uaccess"` runs before systemd's `73-seat-late.rules`):
+    ```bash
+    sudo install -m 0644 extra/udev/70-legion-rgb.rules /etc/udev/rules.d/70-legion-rgb.rules
+    sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+    ```
+  - CLI examples (works even without the `legion_laptop` kernel module loaded):
+    ```bash
+    legion_cli keyboard-rgb status
+    legion_cli keyboard-rgb brightness 5
+    legion_cli keyboard-rgb profile 1
+    legion_cli keyboard-rgb logo on
+    legion_cli keyboard-rgb set-static '#7600ff' --zones all
+    legion_cli keyboard-rgb set-zones 1-12:ff0000 13-24:0000ff
+    legion_cli keyboard-rgb set-effect color-pulse --speed 2 --direction right --color-mode random
+    ```
+  - GUI: open the **Keyboard RGB** tab in `legion_gui` to adjust profiles, brightness, logo LED, effects, and per-zone colors.
 - 4 Zone RGB backlight: please use https://github.com/4JX/L5P-Keyboard-RGB
 - off/on white backlight or off/medium/bright white backlight: supported by this software but can be controlled by all programs for LED control in linux

@@ -291,5 +291,22 @@ cat /sys/module/legion_laptop/drivers/platform:legion/PNP0C09:00/fan_unlock
 
 ## 键盘背光
 
+- Lenovo Spectrum RGB 背光（例如 ITE 8258 `048d:c176` 24 区键盘）：通过 Linux `hidraw`（Usage Page `0xFF89`，Report `0x07`）由 `legion_cli` 和 `legion_gui` 原生支持。
+  - 如需免 root 访问，请安装提供的 udev 规则（`70-` 前缀确保 `TAG+="uaccess"` 在 systemd 的 `73-seat-late.rules` 之前执行）：
+    ```bash
+    sudo install -m 0644 extra/udev/70-legion-rgb.rules /etc/udev/rules.d/70-legion-rgb.rules
+    sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+    ```
+  - CLI 示例（即使未加载 `legion_laptop` 内核模块也可使用）：
+    ```bash
+    legion_cli keyboard-rgb status
+    legion_cli keyboard-rgb brightness 5
+    legion_cli keyboard-rgb profile 1
+    legion_cli keyboard-rgb logo on
+    legion_cli keyboard-rgb set-static '#7600ff' --zones all
+    legion_cli keyboard-rgb set-zones 1-12:ff0000 13-24:0000ff
+    legion_cli keyboard-rgb set-effect color-pulse --speed 2 --direction right --color-mode random
+    ```
+  - GUI：在 `legion_gui` 中打开 **Keyboard RGB** 标签页即可调整配置档、亮度、Logo LED、灯效与分区颜色。
 - 4 区 RGB 背光：请使用 https://github.com/4JX/L5P-Keyboard-RGB
 - 白色背光的开/关或开/中/高三档：本软件支持，也可以通过所有 Linux 下的 LED 控制程序进行控制

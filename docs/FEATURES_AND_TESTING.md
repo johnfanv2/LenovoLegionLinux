@@ -3682,3 +3682,24 @@ Class Name: LENOVO_MEMORY_METHOD
 Class GUID: {03607fce-0d83-4612-8a6e-4a4ef0415ea9}
 Description: Set Memory OC Data
 Implemented: True
+
+## Lenovo Spectrum Keyboard RGB (ITE 8258 `048d:c176`)
+
+Verified on **Lenovo Legion 7 16AGP11 (83Q8, BIOS TPCN29WW)** via Linux `hidraw` (Usage Page `0xFF89`, 960-byte Feature Report `0x07`) with `extra/udev/70-legion-rgb.rules` installed to `/etc/udev/rules.d/70-legion-rgb.rules`.
+
+### Protocol Notes
+- A 50 ms delay between `HIDIOCSFEATURE` and `HIDIOCGFEATURE` is used on queries to avoid stale readbacks observed on ITE 8258 firmware.
+- `GET_BRIGHTNESS` (`0xCD`) / `SET_BRIGHTNESS` (`0xCE`): range `0–9`, value in response byte `4`.
+- `GET_PROFILE` (`0xCA`) / `SET_PROFILE` (`0xC8`): range `1–6`, value in response byte `4`.
+- `GET_LOGO` (`0xA5`) / `SET_LOGO` (`0xA6`): value in response byte `4` (`048d:c176` reports `0` both before and after `0xA6` toggle).
+- `GET_EFFECT` (`0xCC`) / `SET_EFFECT` (`0xCB`): profiles `1` and `2` report 24 zone IDs (`1–24`); profiles `3–6` report 26 IDs (`1–26`). Some slots leave `0x03C0` in the header length field, so decoding walks structured effect blocks from byte `7` until `effect_no == 0`.
+- Verified effect IDs on `048d:c176`: `0x0B` (`static`), `0xFF` (`off`), and multi-group per-zone static payloads (`0xCB` -> `0xCC` round-trip). Other effect type bytes `0x01–0x0C` are accepted cleanly by firmware; names follow the standard Lenovo Spectrum enum.
+
+### Verification Steps
+```bash
+sudo install -m 0644 extra/udev/70-legion-rgb.rules /etc/udev/rules.d/70-legion-rgb.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+python3 python/legion_linux/legion_linux/legion_cli.py --donotexpecthwmon keyboard-rgb status
+python3 python/legion_linux/legion_linux/legion_cli.py --donotexpecthwmon keyboard-rgb brightness 5
+python3 python/legion_linux/legion_linux/legion_cli.py --donotexpecthwmon keyboard-rgb set-static '#7600ff' --profile 1
+```

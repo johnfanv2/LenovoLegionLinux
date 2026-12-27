@@ -42,6 +42,7 @@ from PyQt6.QtWidgets import (
 sys.path.insert(0, os.path.dirname(__file__) + "/..")
 import legion_linux.legion
 from legion_linux.fan_curve_plot import FanCurvePlot
+from legion_linux.keyboard_rgb_tab import KeyboardRgbTab
 from legion_linux.legion import (
     LegionModelFacade,
     FanCurve,
@@ -1684,6 +1685,7 @@ class Tabs(QTabWidget):
         self.tabs = (
             ("Fan Curve", FanCurveTab(controller)),
             ("Other Options", OtherOptionsTab(controller)),
+            ("Keyboard RGB", KeyboardRgbTab()),
             ("Automation", AutomationTab(controller)),
             ("Log", LogTab(controller)),
             ("About", AboutTab(controller)),
