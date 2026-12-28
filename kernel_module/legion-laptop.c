@@ -304,6 +304,8 @@ struct model_config {
 	 * GPU PPAB/cTGP attributes visible.
 	 */
 	bool skip_unusable_oc_attrs;
+	/* Hide only cpu_oc and gpu_oc: their methods are firmware stubs. */
+	bool skip_oc_toggles;
 	/* The lockfancontroller attribute writes EC byte
 	 * EXT_LOCKFANCONTROLLER through Super-I/O port I/O regardless of
 	 * the configured access methods; set on models whose EC does not
@@ -1378,6 +1380,7 @@ static const struct model_config model_m1cn = {
 	.acpi_check_dev = false,
 	.ramio_physical_start = 0xFE0B0400,
 	.ramio_size = 0x600,
+	.skip_oc_toggles = true,
 	/* The light methods have no Y-logo id 0x03, and IO-port id 0x05 is
 	 * the 1-bit EC0.ICON.
 	 */
@@ -10878,6 +10881,10 @@ static umode_t legion_sysfs_is_visible(struct kobject *kobj,
 	     attr == &dev_attr_gpu_default_ppab_ctrgp_powerlimit.attr ||
 	     attr == &dev_attr_gpu_temperature_limit.attr ||
 	     attr == &dev_attr_gpu_boost_clock.attr))
+		return 0;
+
+	if (priv->conf->skip_oc_toggles &&
+	    (attr == &dev_attr_cpu_oc.attr || attr == &dev_attr_gpu_oc.attr))
 		return 0;
 
 	if (priv->conf->skip_unusable_oc_attrs &&

@@ -1292,7 +1292,14 @@ int main(void) {
      * untested BIOS is opted in with allow_unvalidated_fancurve. */
     {
         struct legion_private m1cn = { .conf = &model_m1cn };
+        struct device m1cn_dev = { &m1cn };
+        struct kobject m1cn_kobj = { &m1cn_dev };
         int calls = wmi_calls;
+
+        /* The OC toggles are firmware stubs, the power limits are not. */
+        assert(!legion_sysfs_is_visible(&m1cn_kobj, &dev_attr_cpu_oc.attr, 0));
+        assert(!legion_sysfs_is_visible(&m1cn_kobj, &dev_attr_gpu_oc.attr, 0));
+        assert(legion_sysfs_is_visible(&m1cn_kobj, &dev_attr_cpu_longterm_powerlimit.attr, 0));
 
         assert(fancurve_write_allowed(&model_m1cn) == -EPERM);
         dmi_fields[DMI_PRODUCT_NAME] = "82Y4";
