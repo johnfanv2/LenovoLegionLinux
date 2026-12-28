@@ -373,6 +373,29 @@ class HybridMode(CLIFeatureCommand):
         return 0
 
 
+class IGPUMode(CLIFeatureCommand):
+    def __init__(self, parser_subcommands, model: LegionModelFacade, cmd_group: list):
+        super().__init__("igpu-mode", parser_subcommands, cmd_group, writeable=False)
+        self.model = model
+        choices = [named.value for _, named in legion_linux.legion.IGPUModeFeature.MODES]
+        set_parser = parser_subcommands.add_parser("igpu-mode-set", help="Set igpu-mode")
+        set_parser.add_argument("mode", choices=choices, help="Target iGPU mode")
+        set_parser.set_defaults(func=lambda l, *args, **kwargs: self.command_set_cli(**kwargs))
+
+    def exists(self) -> bool:
+        return self.model.igpu_mode.exists()
+
+    def command_status(self, **_) -> int:
+        print(self.model.igpu_mode.get())
+        return EXIT_OK
+
+    def command_set_cli(self, mode: str, **_) -> int:
+        if self.check_if_exist():
+            self.model.igpu_mode.set(mode)
+            return EXIT_OK
+        return EXIT_FEATURE_UNAVAILABLE
+
+
 def autocomplete_install(_, **__) -> int:
     cmd = f'eval "$(register-python-argcomplete {__file__})"'
     print("PLEASE RUN THE COMMAND:")
@@ -568,6 +591,7 @@ def main():
     InstantBootUSBPD(subcommands, None, cmd_group)
     RapidCharging(subcommands, None, cmd_group)
     HybridMode(subcommands, None, cmd_group)
+    IGPUMode(subcommands, None, cmd_group)
 
     # only add autocompletion if package is installed
     if argcomplete is not None:

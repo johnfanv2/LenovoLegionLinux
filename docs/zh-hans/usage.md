@@ -293,3 +293,21 @@ cat /sys/module/legion_laptop/drivers/platform:legion/PNP0C09:00/fan_unlock
 
 - 4 区 RGB 背光：请使用 https://github.com/4JX/L5P-Keyboard-RGB
 - 白色背光的开/关或开/中/高三档：本软件支持，也可以通过所有 Linux 下的 LED 控制程序进行控制
+
+---
+
+## 固件核显模式（`igpumode`）
+
+在 GameZone WMI 报告支持核显工作模式（`issupportigpumode > 0`）的机型上，可以通过命令行查看或设置 `igpumode` 固件选项（`default`、`igpu-only` 或 `auto`）：
+
+```bash
+# 查看当前模式（default / igpu-only / auto）
+sudo legion_cli igpu-mode-status
+
+# 设置模式
+sudo legion_cli igpu-mode-set default
+sudo legion_cli igpu-mode-set igpu-only
+sudo legion_cli igpu-mode-set auto
+```
+
+注意：固件核显模式的切换取决于机型的独显直连/混合模式配置，通常需要独立显卡处于空闲状态或重启后生效。

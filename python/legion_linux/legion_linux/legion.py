@@ -568,6 +568,63 @@ class GsyncFeature(BoolFileFeature):
         super().__init__(os.path.join(LEGION_SYS_BASEPATH, "gsync"))
 
 
+class IGPUModeFeature(FileFeature):
+    """Firmware iGPU working mode via GameZone WMI (igpumode / issupportigpumode)."""
+
+    MODES = (
+        (0, NamedValue("default", "Default")),
+        (1, NamedValue("igpu-only", "iGPU-Only")),
+        (2, NamedValue("auto", "Auto")),
+    )
+
+    def __init__(self):
+        self._support_filename = FileFeature._find_by_file_pattern(
+            os.path.join(LEGION_SYS_BASEPATH, "issupportigpumode")
+        )
+        super().__init__(os.path.join(LEGION_SYS_BASEPATH, "igpumode"))
+
+    def exists(self) -> bool:
+        if not super().exists() or not self._support_filename:
+            return False
+        try:
+            with open(self._support_filename, "r", encoding=DEFAULT_ENCODING) as filepointer:
+                return int(filepointer.read().strip()) > 0
+        except (OSError, ValueError):
+            return False
+
+    def get_values(self) -> List[NamedValue]:
+        if not self.exists():
+            return []
+        return [named for _, named in self.MODES]
+
+    @classmethod
+    def _resolve_raw(cls, value) -> int:
+        normalized = str(value).strip().lower()
+        for raw, named in cls.MODES:
+            if normalized in (named.value, str(raw)):
+                return raw
+        valid = ", ".join(named.value for _, named in cls.MODES)
+        raise ValueError(f"Invalid igpumode value {value!r} (expected one of: {valid})")
+
+    def set_str_value(self, value: str):
+        return self.set(value)
+
+    def set(self, value: str):
+        raw = self._resolve_raw(value)
+        if not self.exists():
+            raise OSError("IGPUModeFeature is not supported on this hardware")
+        return self._write_file(self.filename, str(raw))
+
+    def get(self) -> str:
+        if not self.exists():
+            raise OSError("IGPUModeFeature is not supported on this hardware")
+        raw = self._read_file_int(self.filename)
+        for code, named in self.MODES:
+            if code == raw:
+                return named.value
+        raise ValueError(f"Unknown igpumode value: {raw}")
+
+
 class AlwaysOnUSBChargingFeature(BoolFileFeature):
     """Always on USB Charging of external devices while laptop is off"""
 
@@ -2283,6 +2340,7 @@ class LegionModelFacade:
         self.camera_power = CameraPowerFeature()
         self.overdrive = OverdriveFeature()
         self.gsync = GsyncFeature()
+        self.igpu_mode = IGPUModeFeature()
         self.platform_profile = PlatformProfileFeature()
         self.on_power_supply = IsOnPowerSupplyFeature()
         self.always_on_usb_charging = AlwaysOnUSBChargingFeature()
