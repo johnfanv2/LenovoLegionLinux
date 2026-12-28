@@ -24,7 +24,7 @@
 - Lenovo Legion Pro 7 16ARX8H (82WS) (BIOS LPCN47WW): sensors, fan curve (speed levels, writes enabled — validated on LPCN47WW, see LPCN note below), power profile
 - Lenovo Legion Pro 5 16ARX8 (82WM) (BIOS LPCN59WW/LPCN65WW): sensors, fan curve (speed levels only, writes disabled by default, see LPCN note below), power profile
 - Lenovo Legion Slim 7 16IRH8 (82Y3) (BIOS M0CN44WW): sensors, power profile; fan curve reads as speed levels only, writes disabled by default (same EC 0x5507 as LPCN, see LPCN note below and [#637](https://github.com/johnfanv2/LenovoLegionLinux/issues/637))
-- Lenovo Legion Slim 7 16APH8 (82Y4) (BIOS M1CN48WW): sensors, power profile; fan curve reads as speed levels only, writes disabled by default (AMD twin of the 16IRH8 above, same EC 0x5507; [#599](https://github.com/johnfanv2/LenovoLegionLinux/issues/599))
+- Lenovo Legion Slim 7 16APH8 (82Y4) (BIOS M1CN48WW): sensors, power profile, fan full speed; fan curve as speed levels, writes enabled on M1CN48WW in custom mode on AC (AMD twin of the 16IRH8 above, same EC 0x5507; see [M1CN](FEATURES_AND_TESTING.md#legion-slim-7-16aph8-82y4-m1cn) and [#599](https://github.com/johnfanv2/LenovoLegionLinux/issues/599))
 - Lenovo Legion 7 16IAX7 (82TD) (BIOS K1CN48WW): sensors, fan curve (write works; WMI readback returns empty buffer), power profile
 - Lenovo Legion Pro 7 16IRX8H (BIOS KWCN54WW): sensors, fan curve, power profile, fan unlock (lifts the fan ceiling from ~4400 to ~7100 RPM)
 - Lenovo Legion Pro 5 16IRX8 (82WK, BIOS KWCN54WW): sensors, fan curve (level indices 0-10, custom power mode), power profile, power limits and fan full speed through the Other Method WMI path; fan curve verified on Linux in custom power mode (level 9 → 4400/4600 RPM, level 10 → 5400/5400 RPM)

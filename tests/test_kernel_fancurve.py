@@ -156,6 +156,8 @@ static ssize_t wmi_read_fancurve_custom(struct legion_private *priv, struct fanc
 }
 static int power_mode, power_error, power_reads, smartfan_reads, thermal_reads, wmi_calls;
 static unsigned long thermal_mode;
+static int ac_supply = 1;
+static int power_supply_is_system_supplied(void) { return ac_supply; }
 static u8 last_payload[0x40];
 static struct wmi_fantable_row firmware_rows[4];
 static int failed_row = -1;
@@ -1284,6 +1286,33 @@ int main(void) {
         power_mode = LEGION_WMI_POWERMODE_CUSTOM;
         assert(wmi_write_fancurve_custom(&priv, &lycn_req) == 0);
         assert(wmi_calls == calls_before + 1 && last_payload[0] == LEGION_WMI_POWERMODE_CUSTOM);
+    }
+    /* M1CN (82Y4, M1CN48WW): the write gate opens only on the validated
+     * machine, and every write needs AC and live custom mode, also when an
+     * untested BIOS is opted in with allow_unvalidated_fancurve. */
+    {
+        struct legion_private m1cn = { .conf = &model_m1cn };
+        int calls = wmi_calls;
+
+        assert(fancurve_write_allowed(&model_m1cn) == -EPERM);
+        dmi_fields[DMI_PRODUCT_NAME] = "82Y4";
+        dmi_fields[DMI_BIOS_VERSION] = "M1CN48WW";
+        assert(fancurve_write_allowed(&model_m1cn) == 0);
+        dmi_fields[DMI_BIOS_VERSION] = "M1CN31WW";
+        assert(fancurve_write_allowed(&model_m1cn) == -EPERM);
+
+        power_mode = LEGION_WMI_POWERMODE_CUSTOM; /* saved request, not live */
+        thermal_mode = LEGION_WMI_POWERMODE_BALANCED;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -EOPNOTSUPP);
+        thermal_mode = LEGION_WMI_POWERMODE_CUSTOM;
+        ac_supply = 0;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -ENOLINK);
+        ac_supply = -ENODEV;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == -ENOLINK);
+        assert(wmi_calls == calls);
+        ac_supply = 1;
+        assert(wmi_write_fancurve_custom(&m1cn, &requested) == 0);
+        assert(wmi_calls == calls + 1 && last_payload[0] == 0xff);
     }
     printf("PASS: %zu point-attribute cases, unit gates and guarded EC controls\n", cases);
     return 0;

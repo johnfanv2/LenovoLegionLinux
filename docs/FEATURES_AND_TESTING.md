@@ -109,6 +109,17 @@ On the Legion Pro 7 16IRX8H with the same BIOS the EC resets the table to 1..10 
 mode 0xE0 is entered and ignores later writes (issue #429); use mode 255 and check
 `/sys/kernel/debug/legion/ecmemory` offset 0x1F0..0x1F9 after a write.
 
+## Legion Slim 7 16APH8 (82Y4, M1CN)
+
+BIOS M1CN48WW, EC 0x5507. Fan table unit: **levels**. `Fan_Set_Table` selects
+the RPM ladder from the first payload byte, so the driver sends the live thermal
+mode. Writes need AC power (`ENOLINK` otherwise) and custom mode (`EOPNOTSUPP`
+otherwise); BIOSes other than M1CN48WW also need `allow_unvalidated_fancurve=1`.
+
+Validated on 2026-12-01 on AC in custom mode: raising point 1 from level 1 to 2
+(pwm 25 to 51) read back on all ten points and both fans settled at 1800/1500 RPM
+at 45-46 °C; restoring level 1 returned both fans to 0 RPM.
+
 ## Legion Pro 7 16IAX10H (83F5, Q7CN)
 
 BIOS Q7CN78WW, EC 0x5508 (fw 1.78), Intel Arrow Lake-HX + RTX 50. DMI entry

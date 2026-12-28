@@ -107,6 +107,15 @@ Q7CN/RLCN/QNCN 依据其 DSDT 推断）；`fan_control.sh` 在该属性缺失时
 忽略后续写入（issue #429）；请使用模式 255，并在写入后检查
 `/sys/kernel/debug/legion/ecmemory` 的 0x1F0..0x1F9 偏移。
 
+## Legion Slim 7 16APH8（82Y4，M1CN）
+
+BIOS M1CN48WW，EC 0x5507。风扇表单位：**档位**。`Fan_Set_Table` 根据负载首字节选择转速表，
+因此驱动发送实时热模式。写入需要接通交流电源（否则返回 `ENOLINK`）并处于自定义模式
+（否则返回 `EOPNOTSUPP`）；M1CN48WW 以外的 BIOS 还需要 `allow_unvalidated_fancurve=1`。
+
+2026-12-01 在接通交流电源的自定义模式下验证：将第 1 个节点从档位 1 提高到 2（pwm 25 变为 51），
+全部 10 个节点回读一致，45–46 °C 时双风扇稳定在 1800/1500 RPM；恢复档位 1 后双风扇回到 0 RPM。
+
 ---
 
 > 之后的章节（从 “Legion Pro 7 16IAX10H (83F5, Q7CN)” 开始）尚未翻译，请参阅[英文原文](../FEATURES_AND_TESTING.md#legion-pro-7-16iax10h-83f5-q7cn)。

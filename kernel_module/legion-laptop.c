@@ -395,6 +395,9 @@ struct model_config {
 	 * fancurve_write_unvalidated. NULL if there are none.
 	 */
 	const struct dmi_system_id *fancurve_write_validated;
+	/* Fan_Set_Table writes are only accepted on AC / in custom mode. */
+	bool fancurve_requires_ac;
+	bool fancurve_requires_custom_powermode;
 	/* EC3: fan curve is read back from EXT_*_BASE (the block the writer
 	 * writes) instead of EXT_*_RPM_LSB. Validated on LOQ 15IAX9 (83GS).
 	 */
@@ -1333,6 +1336,21 @@ static const struct model_config model_m0cn = {
 	.fancurve_write_unvalidated = true
 };
 
+static const struct dmi_system_id m1cn_fancurve_validated[] = {
+	{
+		/* Legion Slim 7 16APH8, validated 2026-12-01 on AC in custom
+		 * mode: point 1 raised from level 1 to 2 read back, both fans
+		 * settled at 1800/1500 RPM and stopped after restoring it.
+		 */
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "82Y4"),
+			DMI_MATCH(DMI_BIOS_VERSION, "M1CN48WW"),
+		},
+	},
+	{}
+};
+
 static const struct model_config model_m1cn = {
 	.registers = &ec_register_offsets_v0,
 	.check_embedded_controller_id = true,
@@ -1352,18 +1370,22 @@ static const struct model_config model_m1cn = {
 	.access_method_fanspeed = ACCESS_METHOD_WMI3,
 	.access_method_temperature = ACCESS_METHOD_WMI3,
 	.access_method_fancurve = ACCESS_METHOD_WMI3,
-	.access_method_fanfullspeed = ACCESS_METHOD_WMI,
+	.access_method_fanfullspeed = ACCESS_METHOD_WMI3,
 	.acpi_check_dev = false,
 	.ramio_physical_start = 0xFE0B0400,
 	.ramio_size = 0x600,
 	/* Same EC and Fan_Set_Table as model_m0cn and model_lpcn, whose
 	 * tables take levels 1..10 (FAN_SPEED_UNIT_LEVEL) and only speed1.
-	 * No M1CN table dump exists yet, so the unit is inferred from the
-	 * twin and writes need allow_unvalidated_fancurve until a level
-	 * write is validated on M1CN hardware.
+	 * SFAN picks the RPM ladder from payload byte 0 (0xff for custom,
+	 * see wmi_sfan_uses_thermal_mode). BIOSes other than the ones in
+	 * m1cn_fancurve_validated need allow_unvalidated_fancurve.
 	 */
 	.wmi_fancurve_speed_only = true,
-	.fancurve_write_unvalidated = true
+	.has_fancurve_defaults = true,
+	.fancurve_requires_ac = true,
+	.fancurve_requires_custom_powermode = true,
+	.fancurve_write_unvalidated = true,
+	.fancurve_write_validated = m1cn_fancurve_validated
 };
 
 static const struct model_config model_m2cn = {
@@ -7154,7 +7176,8 @@ static int wmi_fancurve_mode(struct legion_private *priv);
 static bool wmi_sfan_uses_thermal_mode(const struct model_config *conf)
 {
 	return conf == &model_t2cn || conf == &model_t4cn ||
-	       conf == &model_nscn_83fd || conf == &model_r8cn;
+	       conf == &model_nscn_83fd || conf == &model_r8cn ||
+	       conf == &model_m1cn;
 }
 
 /*
@@ -7346,6 +7369,12 @@ static ssize_t wmi_write_fancurve_custom(struct legion_private *priv,
 	err = wmi_fancurve_mode(priv);
 	if (err < 0)
 		return err;
+	if (model->fancurve_requires_custom_powermode &&
+	    err != LEGION_WMI_POWERMODE_CUSTOM)
+		return -EOPNOTSUPP;
+	if (model->fancurve_requires_ac &&
+	    power_supply_is_system_supplied() <= 0)
+		return -ENOLINK;
 	buffer[0] = err;
 	for (point = 0; point < MAXFANCURVESIZE; point++)
 		speeds[point] = fancurve->points[point].speed1;
