@@ -612,11 +612,11 @@ def _run_keyboard_rgb(device, action) -> int:
     try:
         with _make_rgb_controller(device) as controller:
             return action(controller)
-    except (SpectrumNotFoundError, SpectrumPermissionError) as err:
-        print(f"Error: {err}", file=sys.stderr)
+    except (SpectrumNotFoundError, SpectrumPermissionError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return EXIT_FEATURE_UNAVAILABLE
-    except (ValueError, SpectrumError, OSError) as err:
-        print(f"Error: {err}", file=sys.stderr)
+    except (ValueError, SpectrumError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
 
