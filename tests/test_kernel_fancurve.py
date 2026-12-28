@@ -57,6 +57,20 @@ typedef unsigned short umode_t;
 #define pr_warn_once(...) ((void)0)
 static bool allow_unvalidated_fancurve;
 static bool ec_readonly;
+enum { DMI_SYS_VENDOR, DMI_PRODUCT_NAME, DMI_BIOS_VERSION };
+struct dmi_system_id { struct { int slot; const char *substr; } matches[4]; };
+#define DMI_MATCH(a, b) { a, b }
+static const char *dmi_fields[] = { "LENOVO", "", "" };
+static int dmi_check_system(const struct dmi_system_id *list) {
+    int count = 0;
+    for (; list->matches[0].substr; list++) {
+        size_t i;
+        for (i = 0; i < 4 && list->matches[i].substr; i++)
+            if (!strstr(dmi_fields[list->matches[i].slot], list->matches[i].substr)) break;
+        count += i == 4 || !list->matches[i].substr;
+    }
+    return count;
+}
 """
         ]
         for name, value in re.findall(r"^#define (\w+)\s+([^\n]+)", source, re.M):
@@ -96,6 +110,11 @@ static bool ec_readonly;
         ):
             code.append(declaration(source, start))
         code.append(re.search(r"static const u8 fancurve_level_min\[.*?;", source, re.S)[0])
+        code.extend(
+            re.findall(
+                r"^static const struct dmi_system_id \w+_fancurve_validated\[\] = \{.*?^};", source, re.M | re.S
+            )
+        )
         for kind in ("ec_register_offsets", "model_config"):
             code.extend(re.findall(r"^static const struct " + kind + r"\s+\w+\s*=\s*\{.*?^\s*};", source, re.M | re.S))
         code.append(
@@ -350,18 +369,16 @@ int main(void) {
         wmi_calls = calls;
         memset(last_payload, 0, sizeof(last_payload));
     }
-    /* 82WS (Legion Pro 7 16ARX8H, LPCN47WW): a level write was validated
-     * on this hardware, so the dedicated DMI entry resolves to a config
-     * with the write gate cleared, while the generic LPCN entry keeps the
-     * gate for every other LPCN BIOS. The unit selector must still resolve
-     * both configs to levels; a percent fallback would send 0..100 raw. */
-    priv.conf = &model_lpcn_82ws;
-    assert(!priv.conf->fancurve_write_unvalidated);
-    assert(priv.conf->wmi_fancurve_speed_only);
-    fancurve_speed_unit_show(&dev, NULL, unit);
-    assert(strcmp(unit, "level\n") == 0);
-    assert(legion_sysfs_is_visible(&kobj, &dev_attr_fan1_level_rpm_table.attr, 0));
-    assert(fancurve_write_allowed(&model_lpcn_82ws) == 0);
+    /* 82WS with LPCN47WW is the only LPCN machine with a validated level
+     * write: the gate opens there and stays shut on any other product or BIOS. */
+    dmi_fields[DMI_PRODUCT_NAME] = "82WS";
+    dmi_fields[DMI_BIOS_VERSION] = "LPCN47WW";
+    assert(fancurve_write_allowed(&model_lpcn) == 0);
+    assert(fancurve_write_allowed(&model_m0cn) == -EPERM);
+    dmi_fields[DMI_BIOS_VERSION] = "LPCN59WW";
+    assert(fancurve_write_allowed(&model_lpcn) == -EPERM);
+    dmi_fields[DMI_PRODUCT_NAME] = "82WM";
+    dmi_fields[DMI_BIOS_VERSION] = "LPCN47WW";
     assert(fancurve_write_allowed(&model_lpcn) == -EPERM);
     priv.conf = &model_t2cn;
     assert(strcmp(priv.conf->acpi_paths[ACPI_PATH_CFG], "\\_SB.PCI0.LPC0.EC0.VPC0._CFG") == 0);

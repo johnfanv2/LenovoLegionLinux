@@ -1921,13 +1921,13 @@ stock by the EC).
 
 BIOS LPCN59WW/LPCN65WW, EC 0x5507, AMD Ryzen 7000HX + RTX 40 (R9000P ARX8 in
 China; issues #71, #140, #234). DMI entry `LPCN`, config `model_lpcn`; the
-Legion Pro 7 16ARX8H shares the BIOS family and, since 2026-12-22, has its
-own DMI entry (product 82WS + BIOS `LPCN47WW`, config `model_lpcn_82ws`)
-with fan curve writes enabled.
+Legion Pro 7 16ARX8H shares the BIOS family and config and, since 2026-12-22,
+is listed (product 82WS + BIOS `LPCN47WW`) in `lpcn_fancurve_validated`, which
+enables fan curve writes.
 
-Fan table unit: **levels**; writes **disabled by default** on the generic
-`LPCN` entry (`fancurve_write_unvalidated`), **enabled** on the validated
-82WS/LPCN47WW entry.
+Fan table unit: **levels**; writes **disabled by default**
+(`fancurve_write_unvalidated`), **enabled** on the validated 82WS/LPCN47WW
+(`fancurve_write_validated`).
 
 - Earlier builds treated the WMI3 table as percent. Only the speed-only layout
   was ever tested on hardware (PR #563 on LPCN65WW: temperature, fan 2 and
@@ -1994,7 +1994,7 @@ minimum. Every send pulls stale bytes into 1..10. `fan1_max` keeps the generic
 resume re-apply, default reset) return `EPERM` unless the module is loaded with
 `allow_unvalidated_fancurve=1`. The gate stays on for the whole family except
 82WS: a level write was validated there on LPCN47WW (2026-12-22), so the
-dedicated `model_lpcn_82ws` DMI entry/config enables writes without the flag.
+`lpcn_fancurve_validated` DMI table enables writes without the flag.
 Owners of other LPCN machines can set
 `options legion_laptop allow_unvalidated_fancurve=1` in
 `/etc/modprobe.d/legion_laptop.conf` once the read-only checks below match.
@@ -2059,8 +2059,8 @@ and `sensors` at idle and under load. A level write that also powers the
 laptop off disproves the level theory; report it and leave the gate closed.
 Do not re-enable legiond's `fan_control` on other LPCN machines until a level
 write is confirmed there. It was confirmed on 82WS/LPCN47WW (2026-12-22), so
-`model_lpcn_82ws` drops the gate for that machine while the generic `LPCN`
-entry keeps it for the untested BIOSes.
+`lpcn_fancurve_validated` lifts the gate for that machine only; the untested
+BIOSes keep it.
 
 ## Fan-curve capability and unit checks
 
