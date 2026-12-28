@@ -352,6 +352,10 @@ struct model_config {
 	bool fanfullspeed_requires_custom_powermode;
 	bool skip_ylogo_light;
 	bool skip_ioport_light;
+	/* The IO-port light is on/off in the state byte (get byte 0, set
+	 * byte 1) instead of a brightness in the byte after it.
+	 */
+	bool ioport_light_uses_state_byte;
 	// EC register holding the Y-Logo light state; 0 = not available
 	u16 ec_ylogo_register;
 	/*
@@ -1374,6 +1378,11 @@ static const struct model_config model_m1cn = {
 	.acpi_check_dev = false,
 	.ramio_physical_start = 0xFE0B0400,
 	.ramio_size = 0x600,
+	/* The light methods have no Y-logo id 0x03, and IO-port id 0x05 is
+	 * the 1-bit EC0.ICON.
+	 */
+	.skip_ylogo_light = true,
+	.ioport_light_uses_state_byte = true,
 	/* Same EC and Fan_Set_Table as model_m0cn and model_lpcn, whose
 	 * tables take levels 1..10 (FAN_SPEED_UNIT_LEVEL) and only speed1.
 	 * SFAN picks the RPM ladder from payload byte 0 (0xff for custom,
@@ -6153,6 +6162,7 @@ static ssize_t fancurve_print_seqfile(const struct fancurve *fancurve,
 struct light {
 	bool initialized;
 	struct led_classdev led;
+	struct legion_private *priv;
 	unsigned int last_brightness;
 	u8 light_id;
 	unsigned int lower_limit;
@@ -8574,6 +8584,10 @@ static int legion_wmi_light_get(struct legion_private *priv, u8 light_id,
 		return (result[0] == 1) ? 1 : 0;
 	}
 
+	if (light_id == LIGHT_ID_IOPORT &&
+	    priv->conf->ioport_light_uses_state_byte)
+		return result[0] ? 1 : 0;
+
 	value = result[1];
 	if (!(value >= min_value && value <= max_value)) {
 		if (light_id == LIGHT_ID_IOPORT && value == 0)
@@ -8603,6 +8617,10 @@ static int legion_wmi_light_set(struct legion_private *priv, u8 light_id,
 		 * EC convention: 1 = ON, 2 = OFF.
 		 */
 		in_buffer_param[1] = brightness ? 1 : 2;
+		in_buffer_param[2] = 0;
+	} else if (light_id == LIGHT_ID_IOPORT &&
+		   priv->conf->ioport_light_uses_state_byte) {
+		in_buffer_param[1] = brightness ? 1 : 0;
 		in_buffer_param[2] = 0;
 	} else {
 		in_buffer_param[1] = 0x01;
@@ -12537,9 +12555,8 @@ static void legion_kbd_bl_exit(struct legion_private *priv)
 static enum led_brightness
 legion_wmi_cdev_brightness_get(struct led_classdev *led_cdev)
 {
-	struct legion_private *priv =
-		container_of(led_cdev, struct legion_private, kbd_bl.led);
 	struct light *light_ins = container_of(led_cdev, struct light, led);
+	struct legion_private *priv = light_ins->priv;
 
 	return legion_wmi_light_get(priv, light_ins->light_id,
 				    light_ins->lower_limit,
@@ -12549,9 +12566,8 @@ legion_wmi_cdev_brightness_get(struct led_classdev *led_cdev)
 static int legion_wmi_cdev_brightness_set(struct led_classdev *led_cdev,
 					  enum led_brightness brightness)
 {
-	struct legion_private *priv =
-		container_of(led_cdev, struct legion_private, kbd_bl.led);
 	struct light *light_ins = container_of(led_cdev, struct light, led);
+	struct legion_private *priv = light_ins->priv;
 
 	return legion_wmi_light_set(priv, light_ins->light_id,
 				    light_ins->lower_limit,
@@ -12647,6 +12663,7 @@ static int legion_light_init(struct legion_private *priv,
 		return -EEXIST;
 	}
 
+	light_ins->priv = priv;
 	light_ins->light_id = light_id;
 	light_ins->lower_limit = lower_limit;
 	light_ins->upper_limit = upper_limit;
@@ -13008,7 +13025,10 @@ static int legion_add(struct platform_device *pdev)
 	if (!priv->conf->skip_ioport_light) {
 		pr_info("Init IO-Port LED driver\n");
 		err = legion_light_init(priv, &priv->iport_light,
-					LIGHT_ID_IOPORT, 0, 2,
+					LIGHT_ID_IOPORT, 0,
+					priv->conf->ioport_light_uses_state_byte ?
+						1 :
+						2,
 					"platform::ioport");
 		if (err && err != -ENODEV) {
 			dev_info(
