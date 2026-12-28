@@ -277,3 +277,19 @@ With the GUI, the touch pad is enabled/disabled by checking/unchecking the box `
 
 - 4 Zone RGB backlight: please use https://github.com/4JX/L5P-Keyboard-RGB
 - off/on white backlight or off/medium/bright white backlight: supported by this software but can be controlled by all programs for LED control in linux
+
+## Firmware iGPU Mode (`igpumode`)
+
+On models whose GameZone WMI reports iGPU working-mode support (`issupportigpumode > 0`), you can query or set the `igpumode` firmware setting (`default`, `igpu-only`, or `auto`) from the CLI:
+
+```bash
+# Read current mode (default / igpu-only / auto)
+sudo legion_cli igpu-mode-status
+
+# Set mode
+sudo legion_cli igpu-mode-set default
+sudo legion_cli igpu-mode-set igpu-only
+sudo legion_cli igpu-mode-set auto
+```
+
+Note that firmware iGPU-mode transitions depend on the laptop's MUX/Hybrid configuration and typically require the discrete GPU to be idle or a reboot to take effect.
