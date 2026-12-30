@@ -15,6 +15,23 @@ import os
 sys.path.insert(0, os.path.dirname(__file__) + "/..")
 import legion_linux.legion
 from legion_linux.legion import LegionModelFacade
+from legion_linux.keyboard_rgb import (
+    CLOCKWISE_NAME_MAP,
+    COLOR_MODE_NAME_MAP,
+    DIRECTION_NAME_MAP,
+    EFFECT_NAME_MAP,
+    MAX_BRIGHTNESS,
+    MAX_PROFILE,
+    MIN_BRIGHTNESS,
+    MIN_PROFILE,
+    RgbColor,
+    SpectrumController,
+    SpectrumError,
+    SpectrumNotFoundError,
+    SpectrumPermissionError,
+    parse_effect_type,
+    parse_zone_spec,
+)
 
 logging.basicConfig()
 log = logging.getLogger(legion_linux.legion.__name__)
@@ -544,7 +561,218 @@ def create_argparser() -> argparse.ArgumentParser:
     status_parser = bootlogo_sub.add_parser("status", help="View status")
     status_parser.set_defaults(func=boot_logo_status)
 
+    _add_keyboard_rgb_subparser(subcommands)
+
     return parser, subcommands
+
+
+def _add_keyboard_rgb_subparser(subcommands):
+    rgb_parser = subcommands.add_parser("keyboard-rgb", help="Control Lenovo Spectrum RGB keyboard backlight")
+    rgb_parser.add_argument("--device", type=str, default=None, help="Explicit hidraw device path (optional)")
+    rgb_sub = rgb_parser.add_subparsers(dest="rgb_cmd")
+
+    rgb_status_parser = rgb_sub.add_parser("status", help="Show current RGB keyboard status")
+    rgb_status_parser.set_defaults(func=keyboard_rgb_status)
+
+    rgb_brightness_parser = rgb_sub.add_parser(
+        "brightness", help=f"Set keyboard RGB brightness ({MIN_BRIGHTNESS}-{MAX_BRIGHTNESS})"
+    )
+    rgb_brightness_parser.add_argument("level", type=int, help=f"Brightness level ({MIN_BRIGHTNESS}-{MAX_BRIGHTNESS})")
+    rgb_brightness_parser.set_defaults(func=keyboard_rgb_brightness)
+
+    rgb_profile_parser = rgb_sub.add_parser(
+        "profile", help=f"Switch active RGB hardware profile ({MIN_PROFILE}-{MAX_PROFILE})"
+    )
+    rgb_profile_parser.add_argument("profile", type=int, help=f"Profile number ({MIN_PROFILE}-{MAX_PROFILE})")
+    rgb_profile_parser.set_defaults(func=keyboard_rgb_profile)
+
+    rgb_logo_parser = rgb_sub.add_parser("logo", help="Toggle lid/logo LED")
+    rgb_logo_parser.add_argument("state", choices=["on", "off"], help="Desired logo LED state")
+    rgb_logo_parser.set_defaults(func=keyboard_rgb_logo)
+
+    rgb_static_parser = rgb_sub.add_parser("set-static", help="Set a solid RGB color")
+    rgb_static_parser.add_argument("color", type=str, help="Hex RGB color (RRGGBB or #RRGGBB)")
+    rgb_static_parser.add_argument("--profile", type=int, default=None, help="Target profile (1-6, default: active)")
+    rgb_static_parser.add_argument(
+        "--zones", type=str, default="all", help="Zones to update: 'all', '1-24', or '1,3,5-8'"
+    )
+    rgb_static_parser.set_defaults(func=keyboard_rgb_set_static)
+
+    rgb_effect_parser = rgb_sub.add_parser("set-effect", help="Set a hardware lighting effect")
+    rgb_effect_parser.add_argument("effect", choices=sorted(EFFECT_NAME_MAP), help="Effect name")
+    rgb_effect_parser.add_argument("--profile", type=int, default=None, help="Target profile (1-6, default: active)")
+    rgb_effect_parser.add_argument("--speed", type=int, default=2, choices=[0, 1, 2, 3], help="Animation speed (0-3)")
+    rgb_effect_parser.add_argument(
+        "--direction", choices=sorted(DIRECTION_NAME_MAP), default="none", help="Wave direction"
+    )
+    rgb_effect_parser.add_argument(
+        "--clockwise", choices=sorted(CLOCKWISE_NAME_MAP), default="none", help="Rotation direction"
+    )
+    rgb_effect_parser.add_argument(
+        "--color-mode", choices=sorted(COLOR_MODE_NAME_MAP), default="random", help="Effect color mode"
+    )
+    rgb_effect_parser.add_argument(
+        "--colors", nargs="*", default=[], help="Hex RGB colors when using --color-mode list"
+    )
+    rgb_effect_parser.add_argument(
+        "--zones", type=str, default="all", help="Zones to update: 'all', '1-24', or '1,3,5-8'"
+    )
+    rgb_effect_parser.set_defaults(func=keyboard_rgb_set_effect)
+
+    rgb_zones_parser = rgb_sub.add_parser("set-zones", help="Set static colors for specific zone ranges")
+    rgb_zones_parser.add_argument(
+        "assignments", nargs="+", help="Zone:color pairs (e.g. 1-8:ff0000 9-16:00ff00 17-24:0000ff)"
+    )
+    rgb_zones_parser.add_argument("--profile", type=int, default=None, help="Target profile (1-6, default: active)")
+    rgb_zones_parser.set_defaults(func=keyboard_rgb_set_zones)
+
+
+def _make_rgb_controller(device: str = None) -> SpectrumController:
+    return SpectrumController(device_path=device)
+
+
+def _run_keyboard_rgb(device, action) -> int:
+    try:
+        with _make_rgb_controller(device) as controller:
+            return action(controller)
+    except (SpectrumNotFoundError, SpectrumPermissionError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_FEATURE_UNAVAILABLE
+    except (ValueError, SpectrumError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _resolve_target_zones(controller: SpectrumController, profile, zones_spec: str):
+    known = controller.get_known_zones(profile)
+    max_zone = max(known) if known else 24
+    if zones_spec.strip().lower() == "all":
+        return known
+    return parse_zone_spec(zones_spec, max_zone=max_zone)
+
+
+def keyboard_rgb_status(_legion, device=None, **kwargs) -> int:  # pylint: disable=unused-argument
+    def _action(controller: SpectrumController) -> int:
+        status = controller.get_status()
+        print(
+            f"Device: {status.device.name} ({status.device.hidraw_path}, "
+            f"{status.device.vendor_id:04x}:{status.device.product_id:04x})"
+        )
+        print(f"Compatible: {status.compatible} | Layout type: {status.layout_type} | Zones: {status.zone_count}")
+        print(
+            f"Profile: {status.profile} | Brightness: {status.brightness}/{MAX_BRIGHTNESS} | "
+            f"Logo LED: {'ON' if status.logo_on else 'OFF'}"
+        )
+        for effect in status.effects:
+            colors = ", ".join(c.to_hex() for c in effect.colors) if effect.colors else "-"
+            if effect.keycodes:
+                z_desc = f"{min(effect.keycodes)}-{max(effect.keycodes)} ({len(effect.keycodes)} zones)"
+            else:
+                z_desc = "none"
+            print(
+                f"  Effect #{effect.effect_no}: {effect.effect_name()} "
+                f"(speed={effect.speed}, dir={effect.direction}, cw={effect.clockwise}, "
+                f"color_mode={effect.color_mode}, colors=[{colors}], zones={z_desc})"
+            )
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
+
+
+def keyboard_rgb_brightness(_legion, level: int, device=None, **kwargs) -> int:  # pylint: disable=unused-argument
+    def _action(controller: SpectrumController) -> int:
+        controller.set_brightness(level)
+        print(f"Keyboard RGB brightness set to {level}.")
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
+
+
+def keyboard_rgb_profile(_legion, profile: int, device=None, **kwargs) -> int:  # pylint: disable=unused-argument
+    def _action(controller: SpectrumController) -> int:
+        controller.set_profile(profile)
+        print(f"Keyboard RGB profile switched to {profile}.")
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
+
+
+def keyboard_rgb_logo(_legion, state: str, device=None, **kwargs) -> int:  # pylint: disable=unused-argument
+    def _action(controller: SpectrumController) -> int:
+        enabled = state == "on"
+        controller.set_logo_status(enabled)
+        print(f"Logo LED set to {'ON' if enabled else 'OFF'}.")
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
+
+
+def keyboard_rgb_set_static(
+    _legion, color: str, *, profile=None, zones: str = "all", device=None, **kwargs  # pylint: disable=unused-argument
+) -> int:
+    def _action(controller: SpectrumController) -> int:
+        parsed_color = RgbColor.from_hex(color)
+        target_zones = _resolve_target_zones(controller, profile, zones)
+        applied = controller.set_static_color(parsed_color, profile=profile, zones=target_zones)
+        print(f"Set profile {applied} ({len(target_zones)} zones) to static {parsed_color.to_hex()}.")
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
+
+
+def keyboard_rgb_set_effect(  # pylint: disable=unused-argument
+    _legion,
+    effect: str,
+    *,
+    profile=None,
+    speed: int = 2,
+    direction: str = "none",
+    clockwise: str = "none",
+    color_mode: str = "random",
+    colors=None,
+    zones: str = "all",
+    device=None,
+    **kwargs,
+) -> int:
+    def _action(controller: SpectrumController) -> int:
+        effect_type = parse_effect_type(effect)
+        parsed_colors = [RgbColor.from_hex(c) for c in (colors or [])]
+        target_zones = _resolve_target_zones(controller, profile, zones)
+        applied = controller.set_effect(
+            effect_type=effect_type,
+            profile=profile,
+            speed=speed,
+            direction=DIRECTION_NAME_MAP[direction],
+            clockwise=CLOCKWISE_NAME_MAP[clockwise],
+            color_mode=COLOR_MODE_NAME_MAP[color_mode],
+            colors=parsed_colors,
+            zones=target_zones,
+        )
+        print(f"Applied effect '{effect}' to profile {applied} ({len(target_zones)} zones).")
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
+
+
+def keyboard_rgb_set_zones(
+    _legion, assignments, *, profile=None, device=None, **kwargs  # pylint: disable=unused-argument
+) -> int:
+    def _action(controller: SpectrumController) -> int:
+        known = controller.get_known_zones(profile)
+        max_zone = max(known) if known else 24
+        zone_colors = {}
+        for item in assignments:
+            if ":" not in item:
+                raise ValueError(f"Invalid assignment {item!r}; expected ZONE:COLOR (e.g. 1-8:ff0000)")
+            zone_part, color_part = item.split(":", 1)
+            parsed_color = RgbColor.from_hex(color_part)
+            for zone in parse_zone_spec(zone_part, max_zone=max_zone):
+                zone_colors[zone] = parsed_color
+        applied = controller.set_zone_colors(zone_colors, profile=profile)
+        print(f"Updated {len(zone_colors)} zones on profile {applied}.")
+        return EXIT_OK
+
+    return _run_keyboard_rgb(device, _action)
 
 
 def boot_logo_enable(legion: LegionModelFacade, image_path: str, **kwargs) -> int:  # pylint: disable=unused-argument
@@ -603,7 +831,11 @@ def main():
     if args.subcommand is None:
         parser.print_help()
         return 0
-    legion = LegionModelFacade(expect_hwmon=not args.donotexpecthwmon)
+    if args.subcommand == "keyboard-rgb" and not getattr(args, "rgb_cmd", None):
+        parser.parse_args(["keyboard-rgb", "--help"])
+        return 0
+    expect_hwmon = (not args.donotexpecthwmon) and (args.subcommand != "keyboard-rgb")
+    legion = LegionModelFacade(expect_hwmon=expect_hwmon)
     for cmd in cmd_group:
         cmd.set_model(legion)
     # set global options
